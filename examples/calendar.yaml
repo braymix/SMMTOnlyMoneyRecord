@@ -1,0 +1,26 @@
+# Esempio di calendario da importare (pagina Import, oppure: uv run python -m cli import examples/calendar.yaml).
+# Orari in ora italiana. Dall'interfaccia web i media devono essere link https scaricabili;
+# dalla CLI vanno bene anche percorsi relativi a questo file.
+timezone: Europe/Rome
+posts:
+  - account: gruppo                 # nome, @username o id Instagram
+    format: reel                    # photo | carousel | reel | story
+    at: 2027-01-15 18:30
+    caption: "Il nuovo singolo esce venerdì 🔥 #rap #newmusic"
+    media: [https://esempio.invalid/teaser.mp4]
+    share_to_feed: true
+
+  - account: [gruppo, "@michele"]   # stesso contenuto su più profili
+    format: carousel
+    at: 2027-01-16 12:00
+    caption: "Backstage dello shooting"
+    media:
+      - https://esempio.invalid/1.jpg
+      - https://esempio.invalid/2.jpg
+      - https://esempio.invalid/3.jpg
+
+  - account: michele
+    format: story                   # le storie non hanno didascalia
+    at: 2027-01-17 09:00
+    media: [https://esempio.invalid/storia.jpg]
+    dry_run: true                   # prova: controlla tutto ma non pubblica

@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Post {{ post.id }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>{{ FORMAT_LABELS[post.format] }} · {{ post.account.name }}</h1>
+</div>
+
+{% include "partials/post_status.html" %}
+
+<section class="card">
+  <h2>Contenuto</h2>
+  <div class="media-grid">
+    {% for link in post.media_links %}
+      {% set m = link.media %}
+      {% if m.deleted_at %}<div class="media-gone">File rimosso dopo la pubblicazione</div>
+      {% elif m.kind.value == "video" %}<video src="/uploads/{{ m.id }}/file" controls playsinline preload="metadata"></video>
+      {% else %}<img src="/uploads/{{ m.id }}/file" alt="Elemento {{ loop.index }}" loading="lazy">{% endif %}
+    {% endfor %}
+  </div>
+  {% if post.format != PostFormat.STORY %}
+    <p class="caption">{{ post.caption or "(senza didascalia)" }}</p>
+  {% endif %}
+  <dl class="meta">
+    <dt>Account</dt><dd>{{ post.account.name }} (@{{ post.account.username }})</dd>
+    <dt>Programmato</dt><dd>{{ post.scheduled_at|local }}</dd>
+    {% if post.published_at %}<dt>Pubblicato</dt><dd>{{ post.published_at|local }}</dd>{% endif %}
+    {% if post.is_ai_generated %}<dt>Etichetta</dt><dd>Generato con IA</dd>{% endif %}
+    {% if post.format == PostFormat.REEL %}<dt>Nel feed</dt><dd>{{ "sì" if post.share_to_feed else "no" }}</dd>{% endif %}
+    {% if post.dry_run %}<dt>Modalità</dt><dd>Prova (non pubblica davvero)</dd>{% endif %}
+  </dl>
+  {% if siblings %}
+    <p class="small muted">Stesso contenuto anche su:
+      {% for s in siblings %}<a href="/posts/{{ s.id }}">{{ s.account.name }}</a> ({{ STATUS_LABELS[s.status]|lower }}){% if not loop.last %}, {% endif %}{% endfor %}
+    </p>
+  {% endif %}
+</section>
+
+{% if attempts %}
+<section class="card">
+  <h2>Tentativi</h2>
+  <ol class="timeline">
+    {% for a in attempts %}
+      <li class="tl-{{ a.outcome.value if a.outcome else 'running' }}">
+        <span class="tl-time">{{ a.started_at|local("%d/%m %H:%M:%S") }}</span>
+        <span>{{ a.message or "in corso" }}</span>
+        {% if a.meta_error_code %}<span class="muted small">codice Meta {{ a.meta_error_code }}{% if a.meta_error_subcode %}/{{ a.meta_error_subcode }}{% endif %}{% if a.meta_fbtrace_id %} · trace {{ a.meta_fbtrace_id }}{% endif %}</span>{% endif %}
+      </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Eventi</h2><a href="/logs?post={{ post.id }}">Tutti →</a></div>
+  <ul class="events">
+    {% for e in events %}
+      <li class="lv-{{ e.level.value }}"><span class="tl-time">{{ e.ts|local("%d/%m %H:%M") }}</span> {{ e.message }}</li>
+    {% else %}
+      <li class="muted">Nessun evento.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

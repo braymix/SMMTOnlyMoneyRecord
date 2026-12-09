@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Impostazioni{% endblock %}
+{% block content %}
+<h1>Altro</h1>
+<nav class="card list">
+  <a class="row" href="/accounts"><span class="row-main"><span class="row-title"><strong>Account</strong></span><span class="row-sub">Collega e verifica i profili Instagram</span></span><span>→</span></a>
+  <a class="row" href="/logs"><span class="row-main"><span class="row-title"><strong>Log</strong></span><span class="row-sub">Cosa è successo e quando</span></span><span>→</span></a>
+  <a class="row" href="/import"><span class="row-main"><span class="row-title"><strong>Import</strong></span><span class="row-sub">Carica un calendario CSV o YAML</span></span><span>→</span></a>
+</nav>
+
+<section class="card" id="push-card" data-push-enabled="{{ 'true' if push_enabled else 'false' }}">
+  <h2>Notifiche su questo dispositivo</h2>
+  {% if push_enabled %}
+    <p class="small" id="push-state">Controllo…</p>
+    <p class="small muted" id="push-ios-hint" hidden>Su iPhone le notifiche funzionano solo dall'app installata: tocca Condividi → «Aggiungi alla schermata Home», poi apri l'app da lì.</p>
+    <div class="actions">
+      <button class="btn primary" id="push-on" hidden>Attiva notifiche</button>
+      <button class="btn" id="push-test" hidden>Invia una prova</button>
+      <button class="btn danger" id="push-off" hidden>Disattiva</button>
+    </div>
+    <p class="small muted">Dispositivi iscritti: {{ subscriptions }}</p>
+  {% else %}
+    <p class="small muted">Le notifiche push non sono configurate sul server (chiavi VAPID mancanti).</p>
+  {% endif %}
+  <p class="small muted">Telegram: {{ "attivo" if telegram_enabled else "non configurato" }}</p>
+</section>
+
+<section class="card" id="install-card" hidden>
+  <h2>Installa l'app</h2>
+  <p class="small">Aggiungi Autopost alla schermata Home per aprirla come un'app.</p>
+  <button class="btn primary" id="install-btn">Installa</button>
+</section>
+
+<section class="card">
+  <h2>Sistema</h2>
+  <dl class="meta">
+    <dt>Modalità prova</dt><dd>{{ "attiva: nessun post viene pubblicato davvero" if dry_run else "no" }}</dd>
+    <dt>Scheduler</dt><dd>{{ "attivo" if scheduler_enabled else "disattivato" }}</dd>
+    <dt>Media</dt><dd>{{ media_backend }} · cancellati {{ retention_days }} giorni dopo la pubblicazione</dd>
+    <dt>API Instagram</dt><dd>{{ api_version }}</dd>
+  </dl>
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="btn" type="submit">Esci</button>
+  </form>
+</section>
+{% endblock %}

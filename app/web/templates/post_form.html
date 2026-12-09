@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{% if post %}Modifica post{% else %}Nuovo post{% endif %}{% endblock %}
+{% block content %}
+<h1>{% if post %}Modifica post{% else %}Nuovo post{% endif %}</h1>
+
+{% if problems %}
+<div class="flash error" role="alert">
+  <strong>Da correggere:</strong>
+  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<form id="post-form" class="post-form" method="post" action="{% if post %}/posts/{{ post.id }}{% else %}/posts{% endif %}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+  <fieldset class="card">
+    <legend>Account</legend>
+    {% if post %}
+      <p><strong>{{ post.account.name }}</strong> <span class="muted">@{{ post.account.username }}</span></p>
+    {% elif accounts %}
+      <div class="checks">
+      {% for a in accounts %}
+        <label class="check">
+          <input type="checkbox" name="account_ids" value="{{ a.id }}" {% if a.id in form.account_ids or accounts|length == 1 %}checked{% endif %}>
+          <span><strong>{{ a.name }}</strong> <span class="muted">@{{ a.username }}</span>{% if a.status == AccountStatus.NEEDS_REAUTH %} <span class="badge acc-needs_reauth">da ricollegare</span>{% endif %}</span>
+        </label>
+      {% endfor %}
+      </div>
+      <p class="hint">Scegline più di uno per pubblicare lo stesso contenuto su più profili.</p>
+    {% else %}
+      <p>Nessun account attivo. <a href="/accounts">Collegane uno</a>.</p>
+    {% endif %}
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Formato</legend>
+    <div class="segmented" role="radiogroup">
+      {% for f in formats %}
+        <label><input type="radio" name="format" value="{{ f.value }}" {% if form.format == f.value %}checked{% endif %}><span>{{ FORMAT_LABELS[f] }}</span></label>
+      {% endfor %}
+    </div>
+    <p class="hint" data-format-hint="photo">Una foto. Proporzioni da 4:5 (verticale) a 1.91:1 (orizzontale).</p>
+    <p class="hint" data-format-hint="carousel">Da 2 a 10 foto o video, mostrati nell'ordine qui sotto.</p>
+    <p class="hint" data-format-hint="reel">Un video verticale 9:16, da 3 s a 15 min.</p>
+    <p class="hint" data-format-hint="story">Una foto o un video verticale 9:16. Le storie non hanno didascalia.</p>
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Media</legend>
+    <ol id="media-list" class="media-list">
+      {% for m in media %}
+      <li class="media-item" data-id="{{ m.id }}">
+        <input type="hidden" name="media_ids" value="{{ m.id }}">
+        {% if m.kind.value == "video" %}<video src="/uploads/{{ m.id }}/file" muted playsinline preload="metadata"></video>{% else %}<img src="/uploads/{{ m.id }}/file" alt="" loading="lazy">{% endif %}
+        <span class="media-meta"><span class="media-name">{{ m.original_filename }}</span><span class="muted small">{{ m.width }}×{{ m.height }}{% if m.duration_s %} · {{ m.duration_s|round(1) }} s{% endif %}</span><span class="media-msg"></span></span>
+        <span class="media-actions"><button type="button" class="icon-btn" data-move="-1" aria-label="Sposta su">↑</button><button type="button" class="icon-btn" data-move="1" aria-label="Sposta giù">↓</button><button type="button" class="icon-btn danger" data-remove aria-label="Rimuovi">✕</button></span>
+      </li>
+      {% endfor %}
+    </ol>
+    <label class="dropzone" id="dropzone">
+      <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/quicktime" multiple>
+      <span><strong>Scegli o trascina i file</strong><br><span class="muted small">JPG, PNG, HEIC, MP4, MOV · le foto vengono adattate senza perdere qualità, i video restano originali</span></span>
+    </label>
+    <div id="upload-progress" class="uploads" aria-live="polite"></div>
+  </fieldset>
+
+  <fieldset class="card" id="caption-box">
+    <legend>Didascalia</legend>
+    <textarea name="caption" id="caption" rows="6" maxlength="2200" placeholder="Scrivi la didascalia… #hashtag @menzioni">{{ form.caption }}</textarea>
+    <p class="counter small"><span id="cap-len">0</span>/2200 · <span id="cap-tags">0</span>/30 hashtag</p>
+  </fieldset>
+
+  <fieldset class="card">
+    <legend>Quando</legend>
+    <div class="segmented" role="radiogroup">
+      <label><input type="radio" name="mode" value="schedule" {% if form.mode == "schedule" %}checked{% endif %}><span>Programma</span></label>
+      <label><input type="radio" name="mode" value="now" {% if form.mode == "now" %}checked{% endif %}><span>Subito</span></label>
+      <label><input type="radio" name="mode" value="draft" {% if form.mode == "draft" %}checked{% endif %}><span>Bozza</span></label>
+    </div>
+    <div class="when" id="when-fields">
+      <label>Giorno <input type="date" name="date" value="{{ form.date }}"></label>
+      <label>Ora <input type="time" name="time" value="{{ form.time }}"></label>
+    </div>
+    <p class="hint">Ora italiana (Europe/Rome).</p>
+  </fieldset>
+
+  <details class="card">
+    <summary>Opzioni</summary>
+    <label class="check" id="share-feed"><input type="checkbox" name="share_to_feed" value="true" {% if form.share_to_feed %}checked{% endif %}><span>Mostra il reel anche nel feed del profilo</span></label>
+    <label class="check"><input type="checkbox" name="is_ai_generated" value="true" {% if form.is_ai_generated %}checked{% endif %}><span>Contenuto generato con IA (etichetta di Instagram)</span></label>
+    <label class="check"><input type="checkbox" name="dry_run" value="true" {% if form.dry_run %}checked{% endif %}><span>Prova: fa tutti i controlli ma non pubblica davvero</span></label>
+  </details>
+
+  <div class="form-actions sticky">
+    {% if post %}<a class="btn" href="/posts/{{ post.id }}">Annulla</a>{% endif %}
+    <button class="btn primary" type="submit" id="submit-btn">{% if post %}Salva{% else %}Crea post{% endif %}</button>
+  </div>
+</form>
+{% endblock %}

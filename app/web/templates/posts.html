@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import post_row %}
+{% block title %}Post{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Post</h1>
+  <a class="btn primary" href="/posts/new">+ Nuovo</a>
+</div>
+<form class="filters" method="get" action="/posts">
+  <div class="chips" role="group" aria-label="Stato">
+    <a class="chip" href="/posts{% if account %}?account={{ account }}{% endif %}" {% if not status %}aria-current="true"{% endif %}>Tutti</a>
+    {% for st in PostStatus %}
+      <a class="chip" href="/posts?status={{ st.value }}{% if account %}&account={{ account }}{% endif %}" {% if status == st.value %}aria-current="true"{% endif %}>{{ STATUS_LABELS[st] }}</a>
+    {% endfor %}
+  </div>
+  {% if accounts|length > 1 %}
+  <select name="account" class="auto-submit" aria-label="Account">
+    <option value="">Tutti gli account</option>
+    {% for a in accounts %}<option value="{{ a.id }}" {% if account == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+  </select>
+  <input type="hidden" name="status" value="{{ status }}">
+  <noscript><button class="btn small">Filtra</button></noscript>
+  {% endif %}
+</form>
+<section class="card">
+  {% if posts %}
+    <div class="list">{% for p in posts %}{{ post_row(p) }}{% endfor %}</div>
+  {% else %}
+    <p class="muted">Nessun post.</p>
+  {% endif %}
+  <div class="pager">
+    {% if page > 1 %}<a class="btn small" href="?status={{ status }}&account={{ account or '' }}&page={{ page - 1 }}">← Precedenti</a>{% endif %}
+    {% if has_more %}<a class="btn small" href="?status={{ status }}&account={{ account or '' }}&page={{ page + 1 }}">Successivi →</a>{% endif %}
+  </div>
+</section>
+{% endblock %}

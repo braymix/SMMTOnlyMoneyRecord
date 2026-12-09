@@ -1,0 +1,391 @@
+"""Client dell'API Instagram (Instagram API con Instagram Login).
+
+- Il token viaggia nell'header `Authorization: Bearer`, mai nella query string delle chiamate
+  Graph. Fanno eccezione gli endpoint OAuth di scambio/refresh, che Meta vuole in query
+  o nel form: lì l'URL non viene mai loggato.
+- Ogni richiesta ha un `request_id` e viene loggata senza query string né corpo.
+- Le risposte d'errore diventano eccezioni tipizzate (`app.meta.errors`).
+"""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from urllib.parse import urlencode
+
+import httpx
+
+from app.auth.crypto import SecretToken
+from app.domain.enums import AccountType
+from app.domain.timeutil import utcnow
+from app.logs import get_logger
+from app.meta.errors import MetaError, MetaTransientError, classify_error
+
+log = get_logger("meta")
+
+GRAPH_IG_HOST = "https://graph.instagram.com"
+OAUTH_AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
+OAUTH_TOKEN_URL = "https://api.instagram.com/oauth/access_token"  # noqa: S105 - è un URL
+
+PUBLISH_SCOPES = ("instagram_business_basic", "instagram_business_content_publish")
+
+
+class ContainerStatus:
+    EXPIRED = "EXPIRED"
+    ERROR = "ERROR"
+    FINISHED = "FINISHED"
+    IN_PROGRESS = "IN_PROGRESS"
+    PUBLISHED = "PUBLISHED"
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    ig_user_id: str
+    username: str
+    account_type: AccountType
+    name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class PublishingLimit:
+    quota_usage: int
+    quota_total: int
+    quota_duration_s: int
+
+    @property
+    def remaining(self) -> int:
+        return max(self.quota_total - self.quota_usage, 0)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.quota_usage >= self.quota_total
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerState:
+    status_code: str
+    status: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MediaInfo:
+    id: str
+    permalink: str | None = None
+    timestamp: str | None = None
+    caption: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TokenGrant:
+    token: SecretToken
+    expires_at: datetime | None
+    user_id: str | None = None
+    permissions: tuple[str, ...] = ()
+
+    def __repr__(self) -> str:
+        return f"TokenGrant(user_id={self.user_id!r}, expires_at={self.expires_at!r})"
+
+
+def parse_account_type(raw: str | None) -> AccountType:
+    value = (raw or "").upper()
+    for t in AccountType:
+        if t.value == value:
+            return t
+    return AccountType.UNKNOWN
+
+
+class InstagramClient:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        api_version: str,
+        app_id: str = "",
+        app_secret: str = "",
+        graph_host: str = GRAPH_IG_HOST,
+    ) -> None:
+        self._http = http
+        self._base = f"{graph_host.rstrip('/')}/{api_version}"
+        self._graph_host = graph_host.rstrip("/")
+        self._app_id = app_id
+        self._app_secret = app_secret
+
+    # --- trasporto -----------------------------------------------------------
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        *,
+        token: SecretToken | None = None,
+        params: Mapping[str, Any] | None = None,
+        data: Mapping[str, Any] | None = None,
+        log_path: str | None = None,
+    ) -> Any:
+        request_id = str(uuid.uuid4())
+        headers = {"X-Request-Id": request_id}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token.reveal()}"
+        path_for_log = log_path or httpx.URL(url).path
+        started = time.monotonic()
+        try:
+            resp = await self._http.request(method, url, params=params, data=data, headers=headers)
+        except httpx.TimeoutException as exc:
+            log.warning("meta_timeout", request_id=request_id, method=method, path=path_for_log)
+            raise MetaTransientError(
+                f"Timeout verso Meta ({type(exc).__name__})", request_id=request_id
+            ) from None
+        except httpx.HTTPError as exc:
+            log.warning(
+                "meta_network_error", request_id=request_id, method=method, path=path_for_log
+            )
+            raise MetaTransientError(
+                f"Errore di rete verso Meta ({type(exc).__name__})", request_id=request_id
+            ) from None
+        duration_ms = int((time.monotonic() - started) * 1000)
+        log.info(
+            "meta_call",
+            request_id=request_id,
+            method=method,
+            path=path_for_log,
+            status=resp.status_code,
+            duration_ms=duration_ms,
+            fbtrace_id=resp.headers.get("x-fb-trace-id"),
+            app_usage=resp.headers.get("x-app-usage"),
+            buc_usage=resp.headers.get("x-business-use-case-usage"),
+        )
+        try:
+            body: Any = resp.json()
+        except ValueError:
+            body = None
+        if resp.is_error or (isinstance(body, dict) and "error" in body):
+            raise classify_error(
+                resp.status_code,
+                body,
+                request_id=request_id,
+                retry_after_s=_retry_after(resp),
+            )
+        if body is None:
+            raise MetaTransientError(
+                f"Risposta non JSON da Meta (HTTP {resp.status_code})",
+                http_status=resp.status_code,
+                request_id=request_id,
+            )
+        return body
+
+    def _url(self, path: str) -> str:
+        return f"{self._base}/{path.lstrip('/')}"
+
+    # --- account -------------------------------------------------------------
+
+    async def get_profile(self, token: SecretToken) -> Profile:
+        body = await self._request(
+            "GET",
+            self._url("me"),
+            token=token,
+            params={"fields": "user_id,username,account_type,name"},
+        )
+        data = _unwrap(body)
+        user_id = str(data.get("user_id") or data.get("id") or "")
+        if not user_id:
+            raise MetaError("Risposta /me senza user_id")
+        return Profile(
+            ig_user_id=user_id,
+            username=str(data.get("username", "")),
+            account_type=parse_account_type(data.get("account_type")),
+            name=str(data.get("name", "")),
+        )
+
+    async def get_publishing_limit(self, ig_user_id: str, token: SecretToken) -> PublishingLimit:
+        body = await self._request(
+            "GET",
+            self._url(f"{ig_user_id}/content_publishing_limit"),
+            token=token,
+            params={"fields": "quota_usage,config"},
+        )
+        data = _unwrap(body)
+        config = data.get("config") or {}
+        return PublishingLimit(
+            quota_usage=int(data.get("quota_usage", 0)),
+            quota_total=int(config.get("quota_total", 50)),
+            quota_duration_s=int(config.get("quota_duration", 86400)),
+        )
+
+    # --- pubblicazione -------------------------------------------------------
+
+    async def create_container(
+        self, ig_user_id: str, token: SecretToken, params: Mapping[str, Any]
+    ) -> str:
+        body = await self._request(
+            "POST", self._url(f"{ig_user_id}/media"), token=token, data=_form(params)
+        )
+        container_id = str(_unwrap(body).get("id") or "")
+        if not container_id:
+            raise MetaError("Meta non ha restituito l'id del container")
+        return container_id
+
+    async def get_container_status(self, container_id: str, token: SecretToken) -> ContainerState:
+        body = await self._request(
+            "GET",
+            self._url(container_id),
+            token=token,
+            params={"fields": "status_code,status"},
+        )
+        data = _unwrap(body)
+        return ContainerState(
+            status_code=str(data.get("status_code") or ""), status=data.get("status")
+        )
+
+    async def publish(self, ig_user_id: str, token: SecretToken, creation_id: str) -> str:
+        body = await self._request(
+            "POST",
+            self._url(f"{ig_user_id}/media_publish"),
+            token=token,
+            data={"creation_id": creation_id},
+        )
+        media_id = str(_unwrap(body).get("id") or "")
+        if not media_id:
+            raise MetaError("Meta non ha restituito l'id del media pubblicato")
+        return media_id
+
+    async def get_media(self, media_id: str, token: SecretToken) -> MediaInfo:
+        body = await self._request(
+            "GET",
+            self._url(media_id),
+            token=token,
+            params={"fields": "id,permalink,timestamp,caption"},
+        )
+        return _media_info(_unwrap(body))
+
+    async def list_recent_media(
+        self, ig_user_id: str, token: SecretToken, limit: int = 10
+    ) -> list[MediaInfo]:
+        body = await self._request(
+            "GET",
+            self._url(f"{ig_user_id}/media"),
+            token=token,
+            params={"fields": "id,permalink,timestamp,caption", "limit": limit},
+        )
+        return [_media_info(m) for m in (body.get("data") or []) if isinstance(m, dict)]
+
+    # --- OAuth (Instagram Login) ---------------------------------------------
+
+    def authorize_url(self, redirect_uri: str, state: str) -> str:
+        query = urlencode(
+            {
+                "client_id": self._app_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": ",".join(PUBLISH_SCOPES),
+                "state": state,
+            }
+        )
+        return f"{OAUTH_AUTHORIZE_URL}?{query}"
+
+    async def exchange_code(self, code: str, redirect_uri: str) -> TokenGrant:
+        """code -> token short-lived (1 h)."""
+        # Instagram a volte aggiunge '#_' in coda al code nel redirect.
+        code = code.removesuffix("#_")
+        body = await self._request(
+            "POST",
+            OAUTH_TOKEN_URL,
+            data={
+                "client_id": self._app_id,
+                "client_secret": self._app_secret,
+                "grant_type": "authorization_code",
+                "redirect_uri": redirect_uri,
+                "code": code,
+            },
+            log_path="/oauth/access_token",
+        )
+        data = _unwrap(body)
+        perms = data.get("permissions") or ()
+        if isinstance(perms, str):
+            perms = tuple(p.strip() for p in perms.split(",") if p.strip())
+        return TokenGrant(
+            token=SecretToken(str(data["access_token"])),
+            expires_at=utcnow() + timedelta(hours=1),
+            user_id=str(data.get("user_id")) if data.get("user_id") else None,
+            permissions=tuple(perms),
+        )
+
+    async def exchange_long_lived(self, short: SecretToken) -> TokenGrant:
+        """short-lived -> long-lived (60 giorni)."""
+        body = await self._request(
+            "GET",
+            f"{self._graph_host}/access_token",
+            params={
+                "grant_type": "ig_exchange_token",
+                "client_secret": self._app_secret,
+                "access_token": short.reveal(),
+            },
+            log_path="/access_token",
+        )
+        return _grant(body)
+
+    async def refresh_long_lived(self, token: SecretToken) -> TokenGrant:
+        """Rinnova un long-lived (deve avere almeno 24 h e non essere scaduto)."""
+        body = await self._request(
+            "GET",
+            f"{self._graph_host}/refresh_access_token",
+            params={"grant_type": "ig_refresh_token", "access_token": token.reveal()},
+            log_path="/refresh_access_token",
+        )
+        return _grant(body)
+
+
+# --- helpers -------------------------------------------------------------------
+
+
+def _unwrap(body: Any) -> dict[str, Any]:
+    """Alcune risposte (OAuth, /me) sono avvolte in {"data": [ {...} ]}."""
+    if isinstance(body, dict):
+        data = body.get("data")
+        if isinstance(data, list) and data and isinstance(data[0], dict) and len(body) == 1:
+            return data[0]
+        return body
+    raise MetaError("Risposta Meta inattesa")
+
+
+def _grant(body: Any) -> TokenGrant:
+    data = _unwrap(body)
+    expires_in = data.get("expires_in")
+    return TokenGrant(
+        token=SecretToken(str(data["access_token"])),
+        expires_at=utcnow() + timedelta(seconds=int(expires_in)) if expires_in else None,
+    )
+
+
+def _media_info(data: dict[str, Any]) -> MediaInfo:
+    return MediaInfo(
+        id=str(data.get("id", "")),
+        permalink=data.get("permalink"),
+        timestamp=data.get("timestamp"),
+        caption=data.get("caption"),
+    )
+
+
+def _form(params: Mapping[str, Any]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for k, v in params.items():
+        if v is None:
+            continue
+        if isinstance(v, bool):
+            out[k] = "true" if v else "false"
+        elif isinstance(v, list | tuple):
+            out[k] = ",".join(str(x) for x in v)
+        else:
+            out[k] = str(v)
+    return out
+
+
+def _retry_after(resp: httpx.Response) -> float | None:
+    raw = resp.headers.get("retry-after")
+    try:
+        return float(raw) if raw else None
+    except ValueError:
+        return None

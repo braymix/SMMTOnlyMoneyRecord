@@ -1,0 +1,10 @@
+# Solo il necessario entra nel contesto di build (e mai segreti o dati locali).
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app/
+!cli/
+!deploy/entrypoint.sh
+**/__pycache__
+**/*.pyc

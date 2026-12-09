@@ -1,0 +1,3 @@
+account,format,scheduled_at,caption,media,dry_run
+gruppo,photo,2027-01-15 18:30,"Fuori ora! #rap",https://esempio.invalid/cover.jpg,false
+gruppo;michele,carousel,2027-01-16 12:00,"Backstage",https://esempio.invalid/1.jpg|https://esempio.invalid/2.jpg,false

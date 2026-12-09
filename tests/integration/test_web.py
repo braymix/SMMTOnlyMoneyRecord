@@ -1,0 +1,686 @@
+"""Interfaccia web: login obbligatorio, CSRF, header di sicurezza, pagine e azioni."""
+
+from __future__ import annotations
+
+import io
+import re
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+import respx
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from PIL import Image
+from pydantic import SecretStr
+from sqlalchemy import select
+
+from app.auth.passwords import hash_password
+from app.config import Settings
+from app.db.models import Account, Event, Post, PushSubscription
+from app.domain.enums import AccountStatus, EventKind, PostFormat, PostStatus
+from app.domain.timeutil import utc_to_local, utcnow
+from app.main import create_app
+from app.services.container import Services
+from app.services.posts import Mode, PostInput
+from tests.integration.conftest import FakeNotifier, add_account, add_image
+from tests.meta_fakes import BASE, IG_USER
+
+PASSWORD = "una-password-lunga-123"
+PUBLIC = {"/health", "/login", "/auth/meta/callback", "/manifest.webmanifest", "/sw.js", "/offline"}
+
+
+@pytest.fixture
+def web_settings(settings: Settings, migrated_url: str) -> Settings:
+    return settings.model_copy(
+        update={
+            "admin_password_hash": SecretStr(hash_password(PASSWORD)),
+            "vapid_public_key": "BPublicKeyForTests",
+            "vapid_private_key": SecretStr("private"),
+            "login_max_attempts": 3,
+        }
+    )
+
+
+@pytest.fixture
+def meta() -> Iterator[respx.MockRouter]:
+    with respx.mock(assert_all_called=False) as router:
+        router.route(host="testserver").pass_through()
+        yield router
+
+
+@pytest.fixture
+def anon(web_settings: Settings, meta: respx.MockRouter) -> Iterator[TestClient]:
+    with TestClient(create_app(web_settings), base_url="https://testserver") as c:
+        c.app.state.services.notifier = FakeNotifier()  # type: ignore[attr-defined]
+        yield c
+
+
+def csrf_of(c: TestClient, path: str = "/login") -> str:
+    html = c.get(path).text
+    m = re.search(r'name="csrf-token" content="([^"]+)"', html)
+    assert m, html[:500]
+    return m.group(1)
+
+
+def login(c: TestClient) -> str:
+    token = csrf_of(c)
+    r = c.post(
+        "/login",
+        data={"password": PASSWORD, "csrf_token": token, "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    return csrf_of(c, "/")
+
+
+@pytest.fixture
+def client(anon: TestClient) -> TestClient:
+    anon.headers["X-CSRF-Token"] = login(anon)
+    return anon
+
+
+def sv(c: TestClient) -> Services:
+    services: Services = c.app.state.services  # type: ignore[attr-defined]
+    return services
+
+
+def run(c: TestClient, fn: Any, *args: Any, **kw: Any) -> Any:
+    async def call() -> Any:
+        return await fn(*args, **kw)
+
+    return c.portal.call(call)  # type: ignore[union-attr]
+
+
+# --- sicurezza ------------------------------------------------------------------------------
+
+
+def _api_routes(routes: list[Any]) -> Iterator[APIRoute]:
+    """Tutte le route, anche dentro i router inclusi (nessun prefisso usato nell'app)."""
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+        elif hasattr(route, "original_router"):
+            yield from _api_routes(route.original_router.routes)
+
+
+def test_every_route_requires_login_except_public(anon: TestClient) -> None:
+    checked = 0
+    for route in _api_routes(anon.app.routes):  # type: ignore[attr-defined]
+        if route.path in PUBLIC or route.path.startswith("/media/"):
+            continue
+        path = re.sub(r"\{[^}]+\}", "1", route.path)
+        for method in route.methods - {"HEAD"}:
+            r = anon.request(method, path, follow_redirects=False)
+            assert r.status_code in (303, 401), (method, path, r.status_code)
+            if r.status_code == 303:
+                assert r.headers["location"].startswith("/login")
+            checked += 1
+    assert checked >= 25
+
+
+def test_login_flow_and_next(anon: TestClient) -> None:
+    r = anon.get("/calendar?month=2026-12", follow_redirects=False)
+    assert r.headers["location"] == "/login?next=/calendar%3Fmonth%3D2026-12"
+    token = csrf_of(anon)
+    bad = anon.post("/login", data={"password": "sbagliata", "csrf_token": token})
+    assert bad.status_code == 401
+    assert "Password errata" in bad.text
+    ok = anon.post(
+        "/login",
+        data={"password": PASSWORD, "csrf_token": token, "next": "/calendar?month=2026-12"},
+        follow_redirects=False,
+    )
+    assert ok.headers["location"] == "/calendar?month=2026-12"
+    assert anon.get("/calendar?month=2026-12").status_code == 200
+    # dopo il login il token CSRF cambia (rotazione della sessione)
+    assert csrf_of(anon, "/") != token
+
+
+@pytest.mark.parametrize(
+    "target", ["https://evil.example/", "//evil.example", "javascript:alert(1)", "evil"]
+)
+def test_open_redirect_blocked(anon: TestClient, target: str) -> None:
+    r = anon.post(
+        "/login",
+        data={"password": PASSWORD, "csrf_token": csrf_of(anon), "next": target},
+        follow_redirects=False,
+    )
+    assert r.headers["location"] == "/"
+
+
+def test_login_rate_limited(anon: TestClient) -> None:
+    token = csrf_of(anon)
+    for _ in range(3):
+        assert anon.post("/login", data={"password": "no", "csrf_token": token}).status_code == 401
+    r = anon.post("/login", data={"password": PASSWORD, "csrf_token": token})
+    assert r.status_code == 429
+    assert "Troppi tentativi" in r.text
+
+
+def test_csrf_required(client: TestClient) -> None:
+    token = client.headers.pop("X-CSRF-Token")
+    acc = run(client, add_account, sv(client))
+    assert client.post(f"/accounts/{acc.id}/toggle").status_code == 403
+    assert (
+        client.post(f"/accounts/{acc.id}/toggle", data={"csrf_token": "sbagliato"}).status_code
+        == 403
+    )
+    assert client.post("/login", data={"password": PASSWORD}).status_code == 403
+    r = client.post(
+        f"/accounts/{acc.id}/toggle", data={"csrf_token": token}, follow_redirects=False
+    )
+    assert r.status_code == 303
+
+
+def test_security_headers_and_cookie(anon: TestClient, web_settings: Settings) -> None:
+    r = anon.get("/login")
+    csp = r.headers["content-security-policy"]
+    assert "script-src 'self'" in csp
+    assert "unsafe-inline" not in csp
+    assert "frame-ancestors 'none'" in csp
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "no-store"
+    cookie = r.headers["set-cookie"]
+    assert "httponly" in cookie.lower()
+    assert "samesite=lax" in cookie.lower()
+    assert "strict-transport-security" not in r.headers  # solo in prod
+    # nessuno script inline nei template
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", r.text)
+    assert " on" not in re.sub(r"\s+", " ", " ".join(re.findall(r"<[^>]+>", r.text))).replace(
+        " one", ""
+    )
+
+
+def test_password_change_invalidates_sessions(client: TestClient, web_settings: Settings) -> None:
+    assert client.get("/").status_code == 200
+    client.app.state.settings = web_settings.model_copy(
+        update={"admin_password_hash": SecretStr(hash_password("un'altra-password-lunga"))}
+    )  # type: ignore[attr-defined]
+    assert client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_logout(client: TestClient) -> None:
+    r = client.post("/logout", follow_redirects=False)
+    assert r.headers["location"] == "/login"
+    assert client.get("/", follow_redirects=False).status_code == 303
+
+
+def test_htmx_gets_hx_redirect(anon: TestClient) -> None:
+    r = anon.get("/posts", headers={"HX-Request": "true"})
+    assert r.status_code == 204
+    assert r.headers["hx-redirect"].startswith("/login")
+
+
+def test_public_endpoints(anon: TestClient) -> None:
+    assert anon.get("/health").json()["status"] == "ok"
+    m = anon.get("/manifest.webmanifest")
+    assert m.headers["content-type"].startswith("application/manifest+json")
+    assert m.json()["display"] == "standalone"
+    sw = anon.get("/sw.js")
+    assert sw.headers["service-worker-allowed"] == "/"
+    assert "notificationclick" in sw.text
+    assert anon.get("/offline").status_code == 200
+    for icon in (
+        "icon-192.png",
+        "icon-512.png",
+        "icon-maskable-512.png",
+        "apple-touch-icon.png",
+        "badge-96.png",
+    ):
+        assert anon.get(f"/static/icons/{icon}").status_code == 200
+    assert anon.get("/static/htmx.min.js").status_code == 200
+
+
+def test_not_found_is_html(client: TestClient) -> None:
+    r = client.get("/posts/999")
+    assert r.status_code == 404
+    assert "Pagina non trovata" in r.text
+
+
+# --- pagine ---------------------------------------------------------------------------------
+
+
+def _future(hours: int = 24) -> tuple[str, str]:
+    local = utc_to_local(utcnow() + timedelta(hours=hours))
+    return local.strftime("%Y-%m-%d"), local.strftime("%H:%M")
+
+
+def _upload(
+    c: TestClient,
+    color: tuple[int, int, int] = (200, 30, 30),
+    size: tuple[int, int] = (1080, 1350),
+    fmt: str = "photo",
+) -> dict[str, Any]:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    r = c.post(
+        "/uploads", files={"file": ("foto.png", buf.getvalue(), "image/png")}, data={"format": fmt}
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_pages_render_empty(client: TestClient) -> None:
+    for path in (
+        "/",
+        "/calendar",
+        "/posts",
+        "/posts?status=failed",
+        "/posts/new",
+        "/accounts",
+        "/logs",
+        "/import",
+        "/settings",
+    ):
+        r = client.get(path)
+        assert r.status_code == 200, path
+        assert "<main" in r.text
+    assert "Nessun account collegato" in client.get("/").text
+
+
+def test_upload_and_create_scheduled_post(client: TestClient) -> None:
+    acc = run(client, add_account, sv(client))
+    m = _upload(client)
+    assert m["converted"] is True
+    assert m["problems"] == []
+    tall = _upload(client, color=(10, 200, 10), size=(1080, 1920))
+    assert any("verticali" in p for p in tall["problems"])
+    preview = client.get(m["url"], follow_redirects=False)
+    assert preview.status_code == 302
+    assert "/media/" in preview.headers["location"]
+    assert "sig=" in preview.headers["location"]
+    check = client.get(f"/uploads/check?format=story&ids={m['id']},{tall['id']}").json()["items"]
+    assert [i["problems"] for i in check][1] == []  # 9:16 va bene per una storia
+
+    day, hour = _future()
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "photo",
+            "media_ids": [m["id"]],
+            "caption": "Ciao #rap",
+            "mode": "schedule",
+            "date": day,
+            "time": hour,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    page = client.get(r.headers["location"])
+    assert "Programmato" in page.text
+    assert "Ciao #rap" in page.text
+    post = run(client, sv(client).posts.get, int(r.headers["location"].rsplit("/", 1)[1]))
+    assert utc_to_local(post.scheduled_at).strftime("%H:%M") == hour
+    assert "Prossimi" in client.get("/").text
+    month = utc_to_local(post.scheduled_at).strftime("%Y-%m")
+    assert "Gruppo" in client.get(f"/calendar?month={month}").text
+
+
+def test_create_errors_keep_form(client: TestClient) -> None:
+    acc = run(client, add_account, sv(client))
+    m = _upload(client)
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "carousel",
+            "media_ids": [m["id"]],
+            "caption": "testo tenuto",
+            "mode": "schedule",
+            "date": "2020-01-01",
+            "time": "10:00",
+        },
+    )
+    assert r.status_code == 422
+    assert "da 2 a 10" in r.text
+    assert "nel passato" in r.text
+    assert "testo tenuto" in r.text
+    assert f'name="media_ids" value="{m["id"]}"' in r.text
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "photo",
+            "media_ids": [m["id"]],
+            "mode": "schedule",
+            "date": "2027-03-28",
+            "time": "02:30",
+        },
+    )
+    assert "non esiste" in r.text
+
+
+def test_multi_account_now_and_draft(client: TestClient) -> None:
+    a1 = run(client, add_account, sv(client))
+    a2 = run(client, add_account, sv(client), ig_user_id="2", name="Michele", username="michele")
+    m = _upload(client)
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [a1.id, a2.id],
+            "format": "photo",
+            "media_ids": [m["id"]],
+            "mode": "now",
+        },
+        follow_redirects=False,
+    )
+    assert r.headers["location"] == "/posts?status="
+    assert "Pubblicazione avviata su 2 account" in client.get("/posts").text
+    r = client.post(
+        "/posts",
+        data={"account_ids": [a1.id], "format": "photo", "media_ids": [m["id"]], "mode": "draft"},
+        follow_redirects=False,
+    )
+    assert "Bozza" in client.get(r.headers["location"]).text
+
+
+def test_edit_cancel_retry_publish_now(client: TestClient, tmp_path: Path) -> None:
+    services = sv(client)
+    acc = run(client, add_account, services)
+    img = run(client, add_image, services, tmp_path)
+    [post] = run(
+        client,
+        services.posts.create,
+        PostInput(
+            account_ids=[acc.id], format=PostFormat.PHOTO, media_ids=[img.id], mode=Mode.DRAFT
+        ),
+    )
+    edit = client.get(f"/posts/{post.id}/edit")
+    assert "Modifica post" in edit.text
+    day, hour = _future(48)
+    r = client.post(
+        f"/posts/{post.id}",
+        data={
+            "format": "photo",
+            "media_ids": [img.id],
+            "caption": "nuova",
+            "mode": "schedule",
+            "date": day,
+            "time": hour,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert "nuova" in client.get(f"/posts/{post.id}").text
+    # HTMX: il riquadro di stato si aggiorna da solo
+    partial = client.get(
+        f"/posts/{post.id}", headers={"HX-Request": "true", "HX-Target": "post-status"}
+    )
+    assert partial.text.lstrip().startswith("{#") is False
+    assert 'id="post-status"' in partial.text
+    assert "<main" not in partial.text
+
+    assert client.post(f"/posts/{post.id}/publish-now", follow_redirects=False).status_code == 303
+    assert "Pubblicazione avviata" in client.get(f"/posts/{post.id}").text
+    client.post(f"/posts/{post.id}/cancel")
+    page = client.get(f"/posts/{post.id}").text
+    assert "Annullato" in page
+    assert client.get(f"/posts/{post.id}/edit", follow_redirects=False).status_code == 303
+    r = client.post(f"/posts/{post.id}/retry", follow_redirects=False)
+    assert r.status_code == 303
+    assert "transizione" in client.get(f"/posts/{post.id}").text
+    assert client.post("/posts/999/cancel").status_code == 404
+    hx = client.post(f"/posts/{post.id}/cancel", headers={"HX-Request": "true"})
+    assert hx.status_code == 204
+    assert hx.headers["hx-redirect"] == f"/posts/{post.id}"
+
+
+def test_failed_post_retry(client: TestClient, tmp_path: Path) -> None:
+    services = sv(client)
+    acc = run(client, add_account, services)
+    img = run(client, add_image, services, tmp_path)
+    [post] = run(
+        client,
+        services.posts.create,
+        PostInput(account_ids=[acc.id], format=PostFormat.PHOTO, media_ids=[img.id], mode=Mode.NOW),
+    )
+
+    async def fail() -> None:
+        async with services.db.session() as s:
+            p = await s.get(Post, post.id)
+            assert p is not None
+            p.status = PostStatus.FAILED
+            p.last_error_message = "Media rifiutato da Instagram"
+            await s.commit()
+
+    run(client, fail)
+    page = client.get(f"/posts/{post.id}").text
+    assert "Media rifiutato da Instagram" in page
+    assert "Riprova" in page
+    assert "Da sistemare" in client.get("/").text
+    client.post(f"/posts/{post.id}/retry")
+    assert run(client, services.posts.get, post.id).status is PostStatus.SCHEDULED
+
+
+def test_posts_filters_and_logs(client: TestClient, tmp_path: Path) -> None:
+    services = sv(client)
+    acc = run(client, add_account, services)
+    img = run(client, add_image, services, tmp_path)
+    for _ in range(3):
+        run(
+            client,
+            services.posts.create,
+            PostInput(
+                account_ids=[acc.id], format=PostFormat.PHOTO, media_ids=[img.id], mode=Mode.DRAFT
+            ),
+        )
+    assert client.get(f"/posts?status=draft&account={acc.id}").text.count('class="row"') == 3
+    assert client.get("/posts?status=published&account=").text.count('class="row"') == 0
+
+    async def many_events() -> None:
+        async with services.db.session() as s:
+            for i in range(60):
+                s.add(Event(kind=EventKind.SCHEDULER, message=f"evento {i}", account_id=acc.id))
+            await s.commit()
+
+    run(client, many_events)
+    page = client.get("/logs")
+    assert "Carica altri" in page.text
+    more = client.get("/logs?page=2&level=&kind=&account=&post=", headers={"HX-Request": "true"})
+    assert "<main" not in more.text
+    assert "evento 0" in more.text
+    assert "evento 59" not in client.get("/logs?kind=publish").text
+    assert "Nessun evento" in client.get("/logs?level=error").text
+
+
+# --- account e OAuth ----------------------------------------------------------------------
+
+
+def test_accounts_page_and_actions(client: TestClient, meta: respx.MockRouter) -> None:
+    acc = run(client, add_account, sv(client))
+    page = client.get("/accounts").text
+    assert "Gruppo" in page
+    meta.get(f"{BASE}/me").respond(
+        json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
+    )
+    meta.get(f"{BASE}/{IG_USER}/content_publishing_limit").respond(
+        json={"data": [{"quota_usage": 4, "config": {"quota_total": 50}}]}
+    )
+    r = client.post(f"/accounts/{acc.id}/verify", headers={"HX-Request": "true"})
+    assert "Tutto a posto" in r.text
+    assert "4/50" in r.text
+    client.post(f"/accounts/{acc.id}/toggle")
+    assert "Riattiva" in client.get("/accounts").text
+    assert "Gruppo" not in client.get("/posts/new").text.split("Formato")[0]
+    client.post(f"/accounts/{acc.id}/toggle")
+    client.post(f"/accounts/{acc.id}/rename", data={"name": "Il Gruppo"})
+    assert "Il Gruppo" in client.get("/accounts").text
+    assert "da 1 a 100" in client.post(f"/accounts/{acc.id}/rename", data={"name": " "}).text
+    assert client.post("/accounts/999/verify").status_code == 404
+
+
+def test_oauth_connect_and_callback(client: TestClient, meta: respx.MockRouter) -> None:
+    r = client.get("/accounts/connect", follow_redirects=False)
+    loc = urlsplit(r.headers["location"])
+    assert loc.netloc == "www.instagram.com"
+    q = parse_qs(loc.query)
+    state = q["state"][0]
+    assert q["redirect_uri"] == ["https://test.example.org/auth/meta/callback"]
+    assert "instagram_business_content_publish" in q["scope"][0]
+
+    # state sbagliato: rifiutato, e lo state valido viene consumato
+    bad = client.get("/auth/meta/callback?code=X&state=altro", follow_redirects=False)
+    assert bad.headers["location"] == "/accounts"
+    assert "non valido o scaduto" in client.get("/accounts").text
+
+    r = client.get("/accounts/connect", follow_redirects=False)
+    state = parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
+    meta.post("https://api.instagram.com/oauth/access_token").respond(
+        json={
+            "access_token": "IGAAshort0123456789abcdef",
+            "user_id": IG_USER,
+            "permissions": "instagram_business_basic,instagram_business_content_publish",
+        }
+    )
+    meta.get("https://graph.instagram.com/access_token").respond(
+        json={"access_token": "IGAAlonglived0123456789abcdef", "expires_in": 5184000}
+    )
+    meta.get(f"{BASE}/me").respond(
+        json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
+    )
+    ok = client.get(f"/auth/meta/callback?code=CODE&state={state}", follow_redirects=False)
+    assert ok.headers["location"] == "/accounts"
+    page = client.get("/accounts").text
+    assert "Account @gruppo collegato" in page
+    assert "IGAAlonglived" not in page
+    # il token non appare nemmeno nei log degli eventi
+    assert "IGAAlonglived" not in client.get("/logs").text
+    # riuso dello stesso state: rifiutato
+    again = client.get(f"/auth/meta/callback?code=CODE&state={state}", follow_redirects=False)
+    assert again.headers["location"] == "/accounts"
+    assert "non valido" in client.get("/accounts").text
+
+
+def test_oauth_denied_and_errors(client: TestClient, meta: respx.MockRouter) -> None:
+    def start() -> str:
+        r = client.get("/accounts/connect", follow_redirects=False)
+        return parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
+
+    r = client.get(
+        f"/auth/meta/callback?error=access_denied&error_description=User+denied&state={start()}"
+    )
+    assert "Collegamento annullato" in r.text
+    meta.post("https://api.instagram.com/oauth/access_token").respond(
+        400, json={"error": {"message": "Invalid code", "type": "OAuthException", "code": 100}}
+    )
+    assert "ha rifiutato" in client.get(f"/auth/meta/callback?code=X&state={start()}").text
+    meta.post("https://api.instagram.com/oauth/access_token").respond(
+        json={
+            "access_token": "IGAAshort0123456789abcdef",
+            "user_id": IG_USER,
+            "permissions": "instagram_business_basic",
+        }
+    )
+    assert "Permessi non concessi" in client.get(f"/auth/meta/callback?code=X&state={start()}").text
+
+
+def test_callback_without_session_is_rejected(anon: TestClient) -> None:
+    r = anon.get("/auth/meta/callback?code=X&state=Y", follow_redirects=False)
+    assert r.headers["location"] == "/accounts"
+
+
+# --- import ---------------------------------------------------------------------------------
+
+
+def test_import_preview_and_apply(client: TestClient, meta: respx.MockRouter) -> None:
+    run(client, add_account, sv(client))
+    buf = io.BytesIO()
+    Image.new("RGB", (1080, 1350), (5, 100, 200)).save(buf, "JPEG")
+    meta.get("https://cdn.example/a.jpg").respond(
+        200, content=buf.getvalue(), headers={"content-type": "image/jpeg"}
+    )
+    day, hour = _future(30)
+    yaml_text = f"posts:\n  - {{account: gruppo, format: photo, at: '{day} {hour}', media: ['https://cdn.example/a.jpg']}}\n"
+    bad = client.post(
+        "/import/preview",
+        files={
+            "file": (
+                "cal.yaml",
+                b"posts:\n  - {account: nessuno, format: photo, "
+                b"at: '2030-01-01 10:00', media: [x.jpg]}\n",
+                "text/yaml",
+            )
+        },
+    )
+    assert "non trovato" in bad.text
+    assert "Importa" not in bad.text
+    r = client.post(
+        "/import/preview", files={"file": ("cal.yaml", yaml_text.encode(), "text/yaml")}
+    )
+    assert r.status_code == 200
+    token = re.search(r'name="token" value="([^"]+)"', r.text)
+    assert token
+    assert (
+        client.post("/import/apply", data={"token": "altro"}, follow_redirects=False).headers[
+            "location"
+        ]
+        == "/import"
+    )
+    # il token sbagliato ha consumato quello in sessione: va rifatta l'anteprima
+    r = client.post("/import/preview", data={"content": yaml_text, "kind": "yaml"})
+    token = re.search(r'name="token" value="([^"]+)"', r.text)
+    assert token
+    done = client.post("/import/apply", data={"token": token.group(1)}, follow_redirects=False)
+    assert done.headers["location"] == "/posts?status=scheduled"
+    assert "Importati 1 post" in client.get("/posts?status=scheduled").text
+    assert (
+        client.post("/import/preview", data={"content": "posts: [", "kind": "yaml"}).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/import/preview", files={"file": ("x.csv", b"\xff\xfe\x00bad", "text/csv")}
+        ).status_code
+        == 422
+    )
+
+
+# --- push -----------------------------------------------------------------------------------
+
+
+def test_push_subscribe_test_unsubscribe(client: TestClient) -> None:
+    sub = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "B" * 40, "auth": "a" * 16}}
+    assert client.post("/push/subscribe", json=sub).json() == {"ok": True}
+    assert client.post("/push/subscribe", json=sub).status_code == 200  # idempotente
+    assert (
+        client.post("/push/subscribe", json={**sub, "endpoint": "http://insecure/x"}).status_code
+        == 422
+    )
+
+    async def count() -> int:
+        async with sv(client).db.session() as s:
+            return len((await s.execute(select(PushSubscription))).scalars().all())
+
+    assert run(client, count) == 1
+    assert "Dispositivi iscritti: 1" in client.get("/settings").text
+    r = client.post("/push/test")
+    assert r.json()["ok"] is True
+    assert sv(client).notifier.sent[-1].title.startswith("🔔")  # type: ignore[attr-defined]
+    client.post("/push/unsubscribe", json={"endpoint": sub["endpoint"]})
+    assert run(client, count) == 0
+    client.headers.pop("X-CSRF-Token")
+    assert client.post("/push/subscribe", json=sub).status_code == 403
+
+
+def test_upload_rejections(client: TestClient) -> None:
+    r = client.post("/uploads", files={"file": ("doc.pdf", b"%PDF", "application/pdf")})
+    assert r.status_code == 415
+    r = client.post("/uploads", files={"file": ("rotto.jpg", b"non sono un jpeg", "image/jpeg")})
+    assert r.status_code == 422
+    assert "error" in r.json()
+    sv(client).settings.__dict__["max_upload_mb"] = 0  # forza il limite
+    r = client.post("/uploads", files={"file": ("big.jpg", b"x" * (2 * 1024 * 1024), "image/jpeg")})
+    assert r.status_code == 413
+
+
+def test_needs_reauth_banner(client: TestClient) -> None:
+    run(client, add_account, sv(client), status=AccountStatus.NEEDS_REAUTH)
+    assert "va ricollegato" in client.get("/").text
+    _ = (Account, httpx)

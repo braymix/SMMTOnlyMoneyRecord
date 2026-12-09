@@ -1,0 +1,6 @@
+<div class="check-result {% if check.ok %}ok{% else %}bad{% endif %}" role="status">
+  <strong>{% if check.ok %}✓{% else %}✕{% endif %} {{ check.message }}</strong>
+  {% if check.limit %}
+    <p class="small">Pubblicazioni nelle ultime 24 h: {{ check.limit.quota_usage }}/{{ check.limit.quota_total }} (ne restano {{ check.limit.remaining }})</p>
+  {% endif %}
+</div>

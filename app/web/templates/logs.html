@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Log{% endblock %}
+{% block content %}
+<h1>Log</h1>
+<form class="filters" method="get" action="/logs">
+  <select name="level" class="auto-submit" aria-label="Livello">
+    <option value="">Tutti i livelli</option>
+    {% for l in levels %}<option value="{{ l.value }}" {% if filters.level == l.value %}selected{% endif %}>{{ LEVEL_LABELS[l] }}</option>{% endfor %}
+  </select>
+  <select name="kind" class="auto-submit" aria-label="Tipo">
+    <option value="">Tutti i tipi</option>
+    {% for k in kinds %}<option value="{{ k.value }}" {% if filters.kind == k.value %}selected{% endif %}>{{ k.value }}</option>{% endfor %}
+  </select>
+  {% if accounts|length > 1 %}
+  <select name="account" class="auto-submit" aria-label="Account">
+    <option value="">Tutti gli account</option>
+    {% for id, a in accounts.items() %}<option value="{{ id }}" {% if filters.account == id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+  </select>
+  {% endif %}
+  {% if filters.post %}<input type="hidden" name="post" value="{{ filters.post }}"><a class="chip" href="/logs" aria-current="true">Post {{ filters.post }} ✕</a>{% endif %}
+  <noscript><button class="btn small">Filtra</button></noscript>
+</form>
+<section class="card">
+  <ul class="events" id="log-rows">
+    {% include "partials/log_rows.html" %}
+  </ul>
+</section>
+{% endblock %}

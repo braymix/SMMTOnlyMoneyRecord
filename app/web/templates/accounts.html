@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Account{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Account</h1>
+  {% if configured %}<a class="btn primary" href="/accounts/connect">+ Collega account</a>{% endif %}
+</div>
+{% if not configured %}
+  <div class="flash warn">Manca la configurazione dell'app Meta (META_APP_ID / META_APP_SECRET). Vedi <code>deploy/DEPLOY.md</code>.</div>
+{% endif %}
+
+{% for a in accounts %}
+<section class="card account">
+  <div class="card-head">
+    <h2>{{ a.name }}</h2>
+    <span class="badge acc-{{ a.status.value }}">{{ ACCOUNT_STATUS_LABELS[a.status] }}</span>
+  </div>
+  <dl class="meta">
+    <dt>Profilo</dt><dd>@{{ a.username }} · {{ a.account_type.value|capitalize }}</dd>
+    <dt>Token</dt><dd>…{{ a.token_last4 }} · scade {{ a.token_expires_at|local("%d/%m/%Y") }} ({{ a.token_expires_at|relative }})</dd>
+    <dt>In coda</dt><dd>{{ queued.get(a.id, 0) }} post</dd>
+    <dt>Verificato</dt><dd>{{ a.last_checked_at|local }}</dd>
+  </dl>
+  {% if a.status_reason %}<p class="error-text">{{ a.status_reason }}</p>{% endif %}
+  <div id="check-{{ a.id }}"></div>
+  <div class="actions">
+    <button class="btn" hx-post="/accounts/{{ a.id }}/verify" hx-target="#check-{{ a.id }}" hx-disabled-elt="this">Verifica permessi</button>
+    {% if a.status == AccountStatus.NEEDS_REAUTH and configured %}<a class="btn primary" href="/accounts/connect">Ricollega</a>{% endif %}
+    <form method="post" action="/accounts/{{ a.id }}/toggle">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if a.status == AccountStatus.DISABLED %}
+        <button class="btn" type="submit">Riattiva</button>
+      {% else %}
+        <button class="btn danger" type="submit" data-confirm="I post in coda di questo account non partiranno finché non lo riattivi.">Disattiva</button>
+      {% endif %}
+    </form>
+  </div>
+  <details>
+    <summary class="small">Rinomina</summary>
+    <form method="post" action="/accounts/{{ a.id }}/rename" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input name="name" value="{{ a.name }}" maxlength="100" required aria-label="Nome">
+      <button class="btn small" type="submit">Salva</button>
+    </form>
+  </details>
+</section>
+{% else %}
+<section class="card empty">
+  <p>Nessun account collegato.</p>
+  <p class="muted small">Gli account devono essere professionali (Business o Creator). Toccando «Collega account» si apre Instagram: accedi con il profilo da collegare e conferma i permessi.</p>
+</section>
+{% endfor %}
+
+<details class="card">
+  <summary>Come funziona il collegamento</summary>
+  <ol class="small">
+    <li>Su Instagram, accedi con l'account da collegare (per collegarne un altro, esci prima da quello attuale nel browser).</li>
+    <li>Conferma i permessi richiesti: profilo e pubblicazione dei contenuti.</li>
+    <li>Il token dura 60 giorni e si rinnova da solo; se scade, l'app ti avvisa.</li>
+  </ol>
+  <p class="small muted">URL di reindirizzamento da registrare nell'app Meta: <code>{{ redirect_uri }}</code></p>
+</details>
+{% endblock %}

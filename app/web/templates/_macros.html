@@ -1,0 +1,21 @@
+{% macro status_badge(status) -%}
+<span class="badge st-{{ status.value }}">{{ STATUS_LABELS[status] }}</span>
+{%- endmacro %}
+
+{% macro post_row(p, show_account=True) -%}
+<a class="row" href="/posts/{{ p.id }}">
+  <span class="row-main">
+    <span class="row-title">
+      {% if show_account %}<strong>{{ p.account.name }}</strong> · {% endif %}{{ FORMAT_LABELS[p.format] }}
+      {% if p.dry_run %}<span class="badge warn">prova</span>{% endif %}
+    </span>
+    <span class="row-sub">{{ (p.caption or "(senza didascalia)")|truncate(80) }}</span>
+  </span>
+  <span class="row-side">
+    {{ status_badge(p.status) }}
+    <span class="row-time">
+      {% if p.status == PostStatus.PUBLISHED %}{{ p.published_at|local }}{% else %}{{ p.scheduled_at|local }}{% endif %}
+    </span>
+  </span>
+</a>
+{%- endmacro %}

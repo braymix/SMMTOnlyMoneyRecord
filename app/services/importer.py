@@ -1,0 +1,286 @@
+"""Import di un calendario da CSV o YAML.
+
+Due fasi:
+  1. `plan`  : legge il file, controlla ogni riga (account, formato, orario, media) e produce
+               un report riga per riga. Nessun effetto collaterale.
+  2. `apply` : scarica/acquisisce i media e crea i post. Tutto o niente: se un media fallisce,
+               nessun post viene creato e i file già acquisiti restano orfani (li pulisce il job).
+
+YAML:
+    timezone: Europe/Rome          # facoltativo
+    posts:
+      - account: gruppo            # nome, @username o ig_user_id (anche lista per più account)
+        format: reel               # photo | carousel | reel | story
+        at: 2026-12-24 18:30       # ora locale
+        caption: "..."
+        media: [teaser.mp4]        # path relativi al file, oppure URL https
+        dry_run: false
+        is_ai_generated: false
+        share_to_feed: true
+
+CSV: account,format,scheduled_at,caption,media,dry_run,is_ai_generated,share_to_feed
+     (più account separati da ';', più media separati da '|').
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+import yaml
+
+from app.db.session import Database
+from app.domain.enums import PostFormat
+from app.domain.timeutil import NonExistentTimeError, parse_local, utcnow
+from app.media.validate import MediaValidationError
+from app.services.accounts import find_account
+from app.services.media import MediaService, kind_from_filename
+from app.services.posts import Mode, PostError, PostInput, PostService
+
+MAX_ROWS = 500
+MAX_REMOTE_BYTES = 300 * 1024 * 1024
+
+
+class ImportFormatError(ValueError):
+    pass
+
+
+@dataclass
+class RowPlan:
+    line: int
+    account_refs: list[str]
+    account_ids: list[int] = field(default_factory=list)
+    format: PostFormat | None = None
+    scheduled_at: datetime | None = None
+    caption: str = ""
+    media: list[str] = field(default_factory=list)
+    dry_run: bool = False
+    is_ai_generated: bool = False
+    share_to_feed: bool = True
+    errors: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+@dataclass
+class ImportPlan:
+    rows: list[RowPlan]
+    base_dir: Path | None = None
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.rows) and all(r.ok for r in self.rows)
+
+    @property
+    def valid_rows(self) -> list[RowPlan]:
+        return [r for r in self.rows if r.ok]
+
+
+@dataclass
+class ImportResult:
+    created_post_ids: list[int]
+
+
+def _bool(value: Any, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in {"1", "true", "si", "sì", "yes", "y", "x"}
+
+
+def _list(value: Any, sep: str) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, list | tuple):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [p.strip() for p in str(value).split(sep) if p.strip()]
+
+
+def parse_records(content: str, kind: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Restituisce (righe, timezone del file)."""
+    kind = kind.lower().lstrip(".")
+    if kind in {"yaml", "yml"}:
+        try:
+            data = yaml.safe_load(content)
+        except yaml.YAMLError as exc:
+            raise ImportFormatError(f"YAML non valido: {exc}") from None
+        if isinstance(data, list):
+            return [dict(r) for r in data if isinstance(r, dict)], None
+        if not isinstance(data, dict) or not isinstance(data.get("posts"), list):
+            raise ImportFormatError("Il YAML deve contenere una lista `posts:`")
+        rows = [r for r in data["posts"] if isinstance(r, dict)]
+        if len(rows) != len(data["posts"]):
+            raise ImportFormatError("Ogni elemento di `posts` deve essere un oggetto")
+        tz = data.get("timezone")
+        return rows, str(tz) if tz else None
+    if kind == "csv":
+        sample = content[:2048]
+        try:
+            dialect: Any = csv.Sniffer().sniff(sample, delimiters=",;\t")
+        except csv.Error:
+            dialect = csv.excel
+        reader = csv.DictReader(io.StringIO(content), dialect=dialect)
+        if not reader.fieldnames or "account" not in [f.strip() for f in reader.fieldnames]:
+            raise ImportFormatError("Il CSV deve avere un'intestazione con almeno `account`")
+        return [{(k or "").strip(): v for k, v in row.items()} for row in reader], None
+    raise ImportFormatError("Formato non supportato: usa .csv, .yaml o .yml")
+
+
+class Importer:
+    def __init__(
+        self,
+        db: Database,
+        posts: PostService,
+        media: MediaService,
+        http: httpx.AsyncClient,
+        *,
+        default_timezone: str = "Europe/Rome",
+        allow_local_paths: bool = False,
+    ) -> None:
+        self._db = db
+        self._posts = posts
+        self._media = media
+        self._http = http
+        self._tz = default_timezone
+        self._allow_local = allow_local_paths
+
+    async def plan(self, content: str, kind: str, base_dir: Path | None = None) -> ImportPlan:
+        records, file_tz = parse_records(content, kind)
+        if not records:
+            raise ImportFormatError("Il file non contiene righe")
+        if len(records) > MAX_ROWS:
+            raise ImportFormatError(f"Troppe righe ({len(records)}): massimo {MAX_ROWS}")
+        tz = file_tz or self._tz
+        rows: list[RowPlan] = []
+        line_offset = 2 if kind.lower().lstrip(".") == "csv" else 1
+        async with self._db.session() as s:
+            for i, rec in enumerate(records):
+                row = RowPlan(line=i + line_offset, account_refs=_list(rec.get("account"), ";"))
+                if not row.account_refs:
+                    row.errors.append("account mancante")
+                for ref in row.account_refs:
+                    acc = await find_account(s, ref)
+                    if acc is None:
+                        row.errors.append(f"account «{ref}» non trovato")
+                    else:
+                        row.account_ids.append(acc.id)
+                fmt_raw = str(rec.get("format") or "").strip().lower()
+                try:
+                    row.format = PostFormat(fmt_raw)
+                except ValueError:
+                    row.errors.append(
+                        f"formato «{fmt_raw}» non valido (photo, carousel, reel, story)"
+                    )
+                when_raw = rec.get("at") or rec.get("scheduled_at")
+                if not when_raw:
+                    row.errors.append("data e ora mancanti")
+                else:
+                    try:
+                        conv = parse_local(str(when_raw), tz)
+                        row.scheduled_at = conv.utc
+                        if conv.ambiguous:
+                            row.warnings.append(
+                                "orario ambiguo (cambio ora): usata la prima occorrenza"
+                            )
+                        if conv.utc < utcnow():
+                            row.errors.append("data nel passato")
+                    except (NonExistentTimeError, ValueError) as exc:
+                        row.errors.append(str(exc))
+                row.caption = str(rec.get("caption") or "")
+                row.media = _list(rec.get("media"), "|")
+                if not row.media:
+                    row.errors.append("nessun media indicato")
+                for ref in row.media:
+                    problem = self._check_media_ref(ref, base_dir)
+                    if problem:
+                        row.errors.append(problem)
+                row.dry_run = _bool(rec.get("dry_run"), False)
+                row.is_ai_generated = _bool(rec.get("is_ai_generated"), False)
+                row.share_to_feed = _bool(rec.get("share_to_feed"), True)
+                rows.append(row)
+        return ImportPlan(rows=rows, base_dir=base_dir)
+
+    def _check_media_ref(self, ref: str, base_dir: Path | None) -> str | None:
+        parts = urlsplit(ref)
+        if parts.scheme in {"http", "https"}:
+            return None if parts.scheme == "https" else f"«{ref}»: serve un URL https"
+        if not self._allow_local:
+            return f"«{ref}»: dall'interfaccia web si possono importare solo URL https"
+        path = (base_dir or Path.cwd()) / ref
+        if not path.is_file():
+            return f"file «{ref}» non trovato"
+        return None
+
+    async def apply(self, plan: ImportPlan) -> ImportResult:
+        if not plan.ok:
+            raise ImportFormatError("Correggi le righe con errori prima di importare")
+        # 1) tutti i media, prima di creare qualunque post
+        media_ids: dict[str, int] = {}
+        for row in plan.rows:
+            for ref in row.media:
+                if ref not in media_ids:
+                    media_ids[ref] = await self._ingest(ref, plan.base_dir, row.line)
+        # 2) validazione completa di tutte le righe (formato/media), poi creazione
+        inputs = [
+            PostInput(
+                account_ids=row.account_ids,
+                format=row.format or PostFormat.PHOTO,
+                media_ids=[media_ids[r] for r in row.media],
+                caption=row.caption,
+                scheduled_at=row.scheduled_at,
+                mode=Mode.SCHEDULE,
+                dry_run=row.dry_run,
+                is_ai_generated=row.is_ai_generated,
+                share_to_feed=row.share_to_feed,
+            )
+            for row in plan.rows
+        ]
+        try:
+            posts = await self._posts.create_many(inputs)
+        except PostError as exc:
+            raise ImportFormatError(f"import annullato: {exc}") from None
+        created = [p.id for p in posts]
+        return ImportResult(created_post_ids=created)
+
+    async def _ingest(self, ref: str, base_dir: Path | None, line: int) -> int:
+        try:
+            if urlsplit(ref).scheme == "https":
+                name = Path(urlsplit(ref).path).name or "media"
+                tmp = self._media.temp_path(Path(name).suffix or ".bin")
+                await self._download(ref, tmp)
+            else:
+                src = (base_dir or Path.cwd()) / ref
+                name = src.name
+                tmp = self._media.temp_path(src.suffix)
+                tmp.write_bytes(src.read_bytes())
+            kind_from_filename(name)
+            asset = await self._media.ingest(tmp, name)
+        except MediaValidationError as exc:
+            raise ImportFormatError(f"riga {line}, media «{ref}»: {exc}") from None
+        except httpx.HTTPError as exc:
+            raise ImportFormatError(
+                f"riga {line}, media «{ref}»: download fallito ({type(exc).__name__})"
+            ) from None
+        return asset.id
+
+    async def _download(self, url: str, dest: Path) -> None:
+        size = 0
+        async with self._http.stream("GET", url, follow_redirects=True, timeout=60) as resp:
+            if resp.status_code != 200:
+                raise MediaValidationError([f"download HTTP {resp.status_code}"])
+            with dest.open("wb") as f:
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_REMOTE_BYTES:
+                        raise MediaValidationError(["file remoto troppo grande"])
+                    f.write(chunk)

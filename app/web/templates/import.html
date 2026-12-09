@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Import{% endblock %}
+{% block content %}
+<h1>Import calendario</h1>
+{% if error %}<div class="flash error" role="alert">{{ error }}</div>{% endif %}
+
+{% if plan %}
+<section class="card">
+  <div class="card-head">
+    <h2>Anteprima</h2>
+    <span class="badge {% if plan.ok %}st-published{% else %}st-failed{% endif %}">{{ plan.rows|length }} righe{% if not plan.ok %}, {{ plan.rows|rejectattr("ok")|list|length }} con errori{% endif %}</span>
+  </div>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Riga</th><th>Account</th><th>Formato</th><th>Quando</th><th>Media</th><th>Esito</th></tr></thead>
+    <tbody>
+    {% for r in plan.rows %}
+      <tr class="{% if not r.ok %}bad{% endif %}">
+        <td>{{ r.line }}</td>
+        <td>{{ r.account_refs|join(", ") }}</td>
+        <td>{{ FORMAT_LABELS[r.format] if r.format else "—" }}</td>
+        <td>{{ r.scheduled_at|local }}</td>
+        <td>{{ r.media|length }}</td>
+        <td>{% if r.ok %}✓{% for w in r.warnings %}<br><span class="small warn-text">{{ w }}</span>{% endfor %}{% else %}{% for e in r.errors %}<span class="error-text small">{{ e }}</span><br>{% endfor %}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if plan.ok %}
+    <form method="post" action="/import/apply">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      <p class="small muted">Confermando, i media vengono scaricati e i post creati. Se anche un solo media non va bene, non viene creato nulla.</p>
+      <button class="btn primary" type="submit">Importa {{ plan.rows|length }} righe</button>
+    </form>
+  {% else %}
+    <p>Correggi le righe con errori e ricarica il file.</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Carica un file</h2>
+  <form method="post" action="/import/preview" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>File CSV o YAML <input type="file" name="file" accept=".csv,.yaml,.yml,text/csv"></label>
+    <details>
+      <summary class="small">…oppure incolla il contenuto</summary>
+      <textarea name="content" rows="10" spellcheck="false" class="mono">{{ content or "" }}</textarea>
+      <label class="small">Formato
+        <select name="kind"><option value="yaml">YAML</option><option value="csv">CSV</option></select>
+      </label>
+    </details>
+    <button class="btn primary" type="submit">Anteprima</button>
+  </form>
+</section>
+
+<details class="card">
+  <summary>Formato del file</summary>
+  <p class="small">YAML (orari in ora italiana; i media sono link https a file scaricabili):</p>
+  <pre class="mono small">timezone: Europe/Rome
+posts:
+  - account: gruppo            # nome, @username, o lista
+    format: reel               # photo | carousel | reel | story
+    at: 2026-12-24 18:30
+    caption: "Fuori ora! #rap"
+    media: [https://esempio.it/teaser.mp4]
+  - account: [gruppo, michele]
+    format: carousel
+    at: 2026-12-26 12:00
+    media:
+      - https://esempio.it/1.jpg
+      - https://esempio.it/2.jpg</pre>
+  <p class="small">CSV: colonne <code>account,format,scheduled_at,caption,media</code> (facoltative <code>dry_run,is_ai_generated,share_to_feed</code>). Più account separati da <code>;</code>, più media da <code>|</code>. Massimo 500 righe.</p>
+</details>
+{% endblock %}

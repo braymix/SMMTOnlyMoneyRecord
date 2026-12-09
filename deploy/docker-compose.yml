@@ -1,0 +1,57 @@
+# ig-autopost su kingwin. Va copiato in /srv/apps/igautopost/docker-compose.yml.
+# Derivato da /srv/apps/_template, senza il servizio Postgres: il database è SQLite nel
+# volume `data` (insieme ai media temporanei).
+#
+# Regole della piattaforma rispettate:
+#   - NESSUN `ports:` — 80/443 li pubblica solo Traefik
+#   - router/service Traefik con prefisso `igautopost-`
+#   - nessun servizio interno esposto su `edge`
+services:
+  app:
+    image: ghcr.io/braymix/igautopost:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_ENV: prod
+      DATA_DIR: /data
+      DATABASE_URL: sqlite+aiosqlite:////data/app.db
+    volumes:
+      - data:/data
+    # edge: Traefik e uscita verso Meta (che scarica i media da APP_HOST); internal come da template.
+    networks: [edge, internal]
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+          cpus: '1.0'
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '5'
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: edge
+      traefik.http.routers.igautopost-web.rule: Host(`${APP_HOST}`)
+      traefik.http.routers.igautopost-web.entrypoints: websecure
+      traefik.http.routers.igautopost-web.tls.certresolver: le
+      traefik.http.services.igautopost-web.loadbalancer.server.port: '8000'
+
+networks:
+  edge:
+    external: true
+  internal:
+    internal: true
+
+volumes:
+  data:

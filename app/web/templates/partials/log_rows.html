@@ -1,0 +1,16 @@
+{% for e in events %}
+  <li class="lv-{{ e.level.value }}">
+    <span class="tl-time">{{ e.ts|local("%d/%m %H:%M:%S") }}</span>
+    <span class="badge lv">{{ LEVEL_LABELS[e.level] }}</span>
+    {% if e.account_id and accounts.get(e.account_id) %}<span class="muted">{{ accounts[e.account_id].name }}</span>{% endif %}
+    <span>{{ e.message }}</span>
+    {% if e.post_id %}<a href="/posts/{{ e.post_id }}" class="small">post {{ e.post_id }}</a>{% endif %}
+  </li>
+{% else %}
+  {% if page == 1 %}<li class="muted">Nessun evento.</li>{% endif %}
+{% endfor %}
+{% if has_more %}
+  <li class="more">
+    <button class="btn small" hx-get="/logs?level={{ filters.level }}&kind={{ filters.kind }}&account={{ filters.account or '' }}&post={{ filters.post or '' }}&page={{ page + 1 }}" hx-target="closest li" hx-swap="outerHTML">Carica altri</button>
+  </li>
+{% endif %}

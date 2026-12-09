@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% from "_macros.html" import post_row %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<h1>Home</h1>
+
+{% set reauth = accounts|selectattr("status", "equalto", AccountStatus.NEEDS_REAUTH)|list %}
+{% for a in reauth %}
+  <div class="flash error">⚠️ L'account <strong>{{ a.name }}</strong> va ricollegato. <a href="/accounts">Vai ad Account</a></div>
+{% endfor %}
+{% if not accounts %}
+  <div class="card empty">
+    <p>Nessun account collegato.</p>
+    <a class="btn primary" href="/accounts">Collega un account Instagram</a>
+  </div>
+{% endif %}
+{% if scheduler_enabled and not scheduler.alive %}
+  <div class="flash warn">Lo scheduler non risponde{% if scheduler.seconds_ago is not none %} da {{ scheduler.seconds_ago }} s{% endif %}: i post programmati potrebbero non partire.</div>
+{% endif %}
+
+<section class="stats">
+  <a class="stat" href="/posts?status=scheduled"><span class="num">{{ counts.get(PostStatus.SCHEDULED, 0) }}</span><span>programmati</span></a>
+  <a class="stat" href="/posts?status=draft"><span class="num">{{ counts.get(PostStatus.DRAFT, 0) }}</span><span>bozze</span></a>
+  <a class="stat" href="/posts?status=published"><span class="num">{{ published_7d }}</span><span>pubblicati in 7 gg</span></a>
+  <a class="stat {% if counts.get(PostStatus.FAILED, 0) %}bad{% endif %}" href="/posts?status=failed"><span class="num">{{ counts.get(PostStatus.FAILED, 0) }}</span><span>falliti</span></a>
+</section>
+
+{% if failed %}
+<section class="card">
+  <h2>Da sistemare</h2>
+  <div class="list">
+    {% for p in failed %}{{ post_row(p) }}{% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Prossimi</h2><a href="/calendar">Calendario →</a></div>
+  {% if upcoming %}
+    <div class="list">
+      {% for p in upcoming %}
+        {{ post_row(p) }}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="muted">Niente in programma. <a href="/posts/new">Crea un post</a></p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Account</h2>
+  <div class="list">
+    {% for a in accounts %}
+      <a class="row" href="/accounts">
+        <span class="row-main"><span class="row-title"><strong>{{ a.name }}</strong></span><span class="row-sub">@{{ a.username }}</span></span>
+        <span class="row-side"><span class="badge acc-{{ a.status.value }}">{{ ACCOUNT_STATUS_LABELS[a.status] }}</span></span>
+      </a>
+    {% endfor %}
+  </div>
+  <p class="muted small">Scheduler: {% if not scheduler_enabled %}disattivato{% elif scheduler.alive %}attivo (ultimo giro {{ scheduler.seconds_ago }} s fa){% else %}in avvio o fermo{% endif %}</p>
+</section>
+{% endblock %}
