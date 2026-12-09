@@ -225,6 +225,12 @@ def test_public_endpoints(anon: TestClient) -> None:
     sw = anon.get("/sw.js")
     assert sw.headers["service-worker-allowed"] == "/"
     assert "notificationclick" in sw.text
+    # la versione degli asset (hash dei file) è la stessa nelle pagine e nel service worker
+    from app.web.templating import ASSET_VERSION
+
+    assert "__ASSET_VERSION__" not in sw.text
+    assert f'const VERSION = "{ASSET_VERSION}"' in sw.text
+    assert f"/static/app.js?v={ASSET_VERSION}" in anon.get("/login").text
     assert anon.get("/offline").status_code == 200
     for icon in (
         "icon-192.png",
@@ -684,3 +690,168 @@ def test_needs_reauth_banner(client: TestClient) -> None:
     run(client, add_account, sv(client), status=AccountStatus.NEEDS_REAUTH)
     assert "va ricollegato" in client.get("/").text
     _ = (Account, httpx)
+
+
+# --- opzioni Instagram, statistiche ---------------------------------------------------------
+
+
+def test_create_post_with_tags_collaborators_and_comment(client: TestClient) -> None:
+    acc = run(client, add_account, sv(client))
+    m = _upload(client)
+    day, hour = _future()
+    tags = '[{"username": "@mario", "x": 0.25, "y": 0.5}]'
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "photo",
+            "media_ids": [m["id"]],
+            "item_tags": [tags],
+            "alt_texts": ["Foto di gruppo"],
+            "collaborators": "@lucia, anna",
+            "first_comment": "#hashtag #primo",
+            "comments_disabled": "true",
+            "audio_name": "ignorato: non è un reel",
+            "mode": "schedule",
+            "date": day,
+            "time": hour,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    post_id = int(r.headers["location"].rsplit("/", 1)[1])
+    post = run(client, sv(client).posts.get, post_id)
+    assert post.collaborators == ["lucia", "anna"]
+    assert post.first_comment == "#hashtag #primo"
+    assert post.comments_disabled is True
+    assert post.audio_name == ""
+    assert post.media_links[0].user_tags == [{"username": "mario", "x": 0.25, "y": 0.5}]
+    assert post.media_links[0].alt_text == "Foto di gruppo"
+    page = client.get(f"/posts/{post_id}").text
+    for text in ("@lucia, @anna", "@mario", "Foto di gruppo", "#hashtag #primo", "disattivati"):
+        assert text in page
+    # in modifica i valori tornano nel form
+    edit = client.get(f"/posts/{post_id}/edit").text
+    assert 'value="lucia, anna"' in edit
+    assert "&#34;mario&#34;" in edit or "&quot;mario&quot;" in edit
+    assert "Foto di gruppo" in edit
+
+
+def test_create_post_option_errors_shown(client: TestClient) -> None:
+    acc = run(client, add_account, sv(client))
+    m = _upload(client)
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "photo",
+            "media_ids": [m["id"]],
+            "item_tags": ['[{"username": "mario"}]', "garbage"],
+            "collaborators": "a b c d",
+            "mode": "draft",
+        },
+    )
+    assert r.status_code == 422
+    assert "Massimo 3 collaboratori" in r.text
+    assert "tocca la foto" in r.text
+    # i tag restano nel form
+    assert "mario" in r.text
+
+
+def test_story_drops_collaborators_and_comments(client: TestClient) -> None:
+    acc = run(client, add_account, sv(client))
+    m = _upload(client, size=(1080, 1920))
+    r = client.post(
+        "/posts",
+        data={
+            "account_ids": [acc.id],
+            "format": "story",
+            "media_ids": [m["id"]],
+            "item_tags": ['[{"username": "mario"}]'],
+            "collaborators": "lucia",
+            "first_comment": "x",
+            "mode": "draft",
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    post = run(client, sv(client).posts.get, int(r.headers["location"].rsplit("/", 1)[1]))
+    assert post.collaborators == []
+    assert post.first_comment == ""
+    assert post.media_links[0].user_tags == [{"username": "mario"}]
+
+
+def test_reel_thumb_offset_and_bad_values(client: TestClient, tmp_path: Path) -> None:
+    from tests.integration.conftest import add_video
+
+    services = sv(client)
+    acc = run(client, add_account, services)
+    video = run(client, add_video, services, tmp_path)
+    base = {"account_ids": [acc.id], "format": "reel", "media_ids": [video.id], "mode": "draft"}
+    r = client.post("/posts", data={**base, "thumb_offset_s": "abc", "trial_strategy": "X"})
+    assert r.status_code == 422
+    assert "fotogramma" in r.text
+    assert "reel di prova" in r.text
+    r = client.post(
+        "/posts",
+        data={**base, "thumb_offset_s": "2,5", "trial_strategy": "MANUAL", "audio_name": "Mio"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    post = run(client, services.posts.get, int(r.headers["location"].rsplit("/", 1)[1]))
+    assert post.thumb_offset_ms == 2500
+    assert post.trial_strategy == "MANUAL"
+    assert post.audio_name == "Mio"
+    page = client.get(f"/posts/{post.id}").text
+    assert "fotogramma a 2.5 s" in page
+    assert 'value="2.5"' in client.get(f"/posts/{post.id}/edit").text
+
+
+def test_insights_panel_and_refresh(
+    client: TestClient, tmp_path: Path, meta: respx.MockRouter
+) -> None:
+    services = sv(client)
+    acc = run(client, add_account, services)
+    img = run(client, add_image, services, tmp_path)
+    [post] = run(
+        client,
+        services.posts.create,
+        PostInput(
+            account_ids=[acc.id], format=PostFormat.PHOTO, media_ids=[img.id], mode=Mode.DRAFT
+        ),
+    )
+
+    async def mark_published() -> None:
+        async with services.db.session() as s:
+            p = await s.get(Post, post.id)
+            assert p is not None
+            p.status = PostStatus.PUBLISHED
+            p.ig_media_id = "M9"
+            p.published_at = utcnow() - timedelta(hours=3)
+            await s.commit()
+
+    run(client, mark_published)
+    page = client.get(f"/posts/{post.id}").text
+    assert "Statistiche" in page
+    assert "Ancora nessun dato" in page
+    meta.get(f"{BASE}/M9").respond(json={"like_count": 1234, "comments_count": 5})
+    meta.get(f"{BASE}/M9/insights").respond(
+        json={"data": [{"name": "reach", "values": [{"value": 4321}]}]}
+    )
+    r = client.post(f"/posts/{post.id}/insights", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert "1.234" in r.text
+    assert "4.321" in r.text
+    assert "Account raggiunti" in r.text
+    # senza HTMX: redirect al dettaglio
+    r = client.post(f"/posts/{post.id}/insights", follow_redirects=False)
+    assert r.status_code == 303
+    assert client.post("/posts/99999/insights").status_code == 404
+
+
+def test_accounts_page_shows_optional_permissions(client: TestClient) -> None:
+    run(client, add_account, sv(client))
+    page = client.get("/accounts").text
+    assert "Commenti ✗" in page
+    assert "Statistiche ✗" in page
+    assert "ricollega l'account" in page

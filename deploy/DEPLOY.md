@@ -74,8 +74,14 @@ Per passare in futuro a un dominio vero: record A verso `185.91.127.214`, poi `A
    Ogni account accetta l'invito dall'app Instagram o da instagram.com → Impostazioni →
    App e siti web → Inviti per i tester.
 4. L'app può restare in **modalità sviluppo**: per pubblicare sui *propri* account tester non
-   serve la revisione di Meta. I permessi usati sono solo `instagram_business_basic` e
-   `instagram_business_content_publish`.
+   serve la revisione di Meta. Nel caso d'uso, in **Autorizzazioni**, attiva:
+   - `instagram_business_basic` e `instagram_business_content_publish` (obbligatori);
+   - `instagram_business_manage_comments` (primo commento e commenti disattivati);
+   - `instagram_business_manage_insights` (statistiche dei post).
+
+   Gli ultimi due sono facoltativi: se mancano l'app pubblica lo stesso e lo segnala nel
+   post e nella pagina Account. Se li attivi dopo aver collegato gli account, ricollegali
+   (Account → Collega) per concederli.
 
 ---
 

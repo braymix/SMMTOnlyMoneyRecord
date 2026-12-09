@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,10 +14,22 @@ from fastapi.templating import Jinja2Templates
 from app.config import Settings
 from app.domain.enums import AccountStatus, EventLevel, PostFormat, PostStatus
 from app.domain.timeutil import format_local, utc_to_local, utcnow
+from app.meta.client import COMMENTS_SCOPE, INSIGHTS_SCOPE
 from app.web.security import csrf_token, is_authenticated, pop_flashes
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+def _asset_version() -> str:
+    """Hash degli asset: cambia a ogni deploy che li modifica (cache del browser e della PWA)."""
+    h = hashlib.sha256()
+    for name in ("app.css", "app.js", "htmx.min.js"):
+        h.update((STATIC_DIR / name).read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_VERSION = _asset_version()
 
 STATUS_LABELS = {
     PostStatus.DRAFT: "Bozza",
@@ -44,6 +57,23 @@ MONTHS = [
     "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
 ]  # fmt: skip
 
+OPTIONAL_SCOPE_LABELS = [(COMMENTS_SCOPE, "Commenti"), (INSIGHTS_SCOPE, "Statistiche")]
+
+# Ordine e nomi delle statistiche mostrate nel dettaglio del post.
+INSIGHT_LABELS = [
+    ("views", "Visualizzazioni"),
+    ("reach", "Account raggiunti"),
+    ("like_count", "Mi piace"),
+    ("comments_count", "Commenti"),
+    ("saved", "Salvataggi"),
+    ("shares", "Condivisioni"),
+    ("replies", "Risposte"),
+    ("total_interactions", "Interazioni"),
+    ("profile_visits", "Visite al profilo"),
+    ("follows", "Nuovi follower"),
+    ("ig_reels_avg_watch_time", "Visione media"),
+]
+
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 env = templates.env
 env.globals.update(
@@ -51,6 +81,9 @@ env.globals.update(
     FORMAT_LABELS=FORMAT_LABELS,
     ACCOUNT_STATUS_LABELS=ACCOUNT_STATUS_LABELS,
     LEVEL_LABELS=LEVEL_LABELS,
+    INSIGHT_LABELS=INSIGHT_LABELS,
+    ASSET_VERSION=ASSET_VERSION,
+    OPTIONAL_SCOPE_LABELS=OPTIONAL_SCOPE_LABELS,
     WEEKDAYS=WEEKDAYS,
     MONTHS=MONTHS,
     PostStatus=PostStatus,
@@ -104,8 +137,21 @@ def filesize(n: int | None) -> str:
     return f"{size:.1f} GB"
 
 
+def metric(value: float | None, key: str = "") -> str:
+    """12345 -> '12.345'; il tempo medio di visione arriva in millisecondi."""
+    if value is None:
+        return "—"
+    if key == "ig_reels_avg_watch_time":
+        return f"{value / 1000:.1f} s".replace(".", ",")
+    return f"{int(value):,}".replace(",", ".")
+
+
 env.filters.update(
-    local=local_filter, local_input=local_input, relative=relative, filesize=filesize
+    local=local_filter,
+    local_input=local_input,
+    relative=relative,
+    filesize=filesize,
+    metric=metric,
 )
 
 

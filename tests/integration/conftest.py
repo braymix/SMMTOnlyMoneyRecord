@@ -80,6 +80,7 @@ async def services(
     sv.runner._clock = clock
     sv.scheduler._clock = clock
     sv.posts._clock = clock
+    sv.engagement._clock = clock
     yield sv
     await sv.aclose()
 

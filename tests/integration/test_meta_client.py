@@ -165,7 +165,10 @@ def test_authorize_url(client: InstagramClient) -> None:
         == "https://www.instagram.com/oauth/authorize"
     )
     q = parse_qs(parts.query)
-    assert q["scope"] == ["instagram_business_basic,instagram_business_content_publish"]
+    assert q["scope"] == [
+        "instagram_business_basic,instagram_business_content_publish,"
+        "instagram_business_manage_comments,instagram_business_manage_insights"
+    ]
     assert q["state"] == ["STATE123"]
     assert q["response_type"] == ["code"]
     assert q["client_id"] == ["app123"]
@@ -238,3 +241,66 @@ async def test_logs_never_contain_token(
     assert {c["path"] for c in calls} >= {"/v27.0/me", "/refresh_access_token"}
     assert all(c["request_id"] for c in calls)
     structlog.reset_defaults()
+
+
+# --- opzioni, commenti, statistiche ---------------------------------------------------
+
+
+def test_form_encodes_tags_and_collaborators_as_json() -> None:
+    from app.meta.client import _form
+
+    out = _form(
+        {
+            "user_tags": [{"username": "a", "x": 0.5, "y": 0.25}],
+            "collaborators": ["b", "c"],
+            "trial_params": {"graduation_strategy": "MANUAL"},
+            "children": ["C1", "C2"],
+            "share_to_feed": False,
+            "skip": None,
+        }
+    )
+    assert json.loads(out["user_tags"]) == [{"username": "a", "x": 0.5, "y": 0.25}]
+    assert json.loads(out["collaborators"]) == ["b", "c"]
+    assert json.loads(out["trial_params"]) == {"graduation_strategy": "MANUAL"}
+    assert out["children"] == "C1,C2"
+    assert out["share_to_feed"] == "false"
+    assert "skip" not in out
+
+
+@respx.mock
+async def test_create_comment_and_disable_comments(client: InstagramClient) -> None:
+    comment = respx.post(f"{BASE}/M1/comments").respond(json={"id": "K1"})
+    toggle = respx.post(f"{BASE}/M1").respond(json={"success": True})
+    assert await client.create_comment("M1", TOKEN, "#tag primo") == "K1"
+    await client.set_comments_enabled("M1", TOKEN, enabled=False)
+    assert parse_qs(comment.calls.last.request.content.decode()) == {"message": ["#tag primo"]}
+    assert parse_qs(toggle.calls.last.request.content.decode()) == {"comment_enabled": ["false"]}
+    # il token resta nell'header
+    assert TOKEN_VALUE not in str(comment.calls.last.request.url)
+    assert comment.calls.last.request.headers["authorization"] == f"Bearer {TOKEN_VALUE}"
+
+
+@respx.mock
+async def test_create_comment_without_id_is_an_error(client: InstagramClient) -> None:
+    respx.post(f"{BASE}/M1/comments").respond(json={})
+    with pytest.raises(e.MetaError):
+        await client.create_comment("M1", TOKEN, "x")
+
+
+@respx.mock
+async def test_media_counts_and_insights(client: InstagramClient) -> None:
+    respx.get(f"{BASE}/M1").respond(json={"id": "M1", "comments_count": 4})
+    route = respx.get(f"{BASE}/M1/insights").respond(
+        json={
+            "data": [
+                {"name": "reach", "period": "lifetime", "values": [{"value": 120}]},
+                {"name": "views", "total_value": {"value": 300}},
+                {"name": "broken", "values": []},
+                {"nope": 1},
+            ]
+        }
+    )
+    assert await client.get_media_counts("M1", TOKEN) == {"comments_count": 4}
+    got = await client.get_media_insights("M1", TOKEN, ("reach", "views", "broken"))
+    assert got == {"reach": 120.0, "views": 300.0}
+    assert route.calls.last.request.url.params["metric"] == "reach,views,broken"

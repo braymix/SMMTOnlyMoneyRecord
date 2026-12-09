@@ -1,7 +1,10 @@
 // Service worker di ig-autopost: notifiche push + pagina offline.
 // Non mette in cache le pagine dell'app (contengono dati e token CSRF): solo gli asset statici.
-const CACHE = "igap-static-v1";
-const ASSETS = ["/static/app.css?v=1", "/static/app.js?v=1", "/static/htmx.min.js", "/static/icons/icon-192.png", "/offline"];
+// __ASSET_VERSION__ viene sostituito dal server: a ogni nuova versione degli asset il file
+// cambia, il browser installa il nuovo service worker e la vecchia cache viene cancellata.
+const VERSION = "__ASSET_VERSION__";
+const CACHE = `igap-static-${VERSION}`;
+const ASSETS = [`/static/app.css?v=${VERSION}`, `/static/app.js?v=${VERSION}`, `/static/htmx.min.js?v=${VERSION}`, "/static/icons/icon-192.png", "/offline"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

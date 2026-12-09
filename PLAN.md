@@ -23,6 +23,44 @@ FastAPI + Jinja2 + HTMX, deployato su **kingwin** dietro Traefik. Solo Instagram
 - **Polling dei container:** Meta consiglia circa 1 richiesta al minuto per 5 minuti. Usiamo
   intervalli crescenti 2→60 s, fino a `META_CONTAINER_TIMEOUT_S`.
 
+## Funzioni aggiunte dopo la Fase 6 (tag, collaborazioni, commenti, statistiche)
+
+Verificate sul riferimento Meta v27.0 (`POST /<IG_ID>/media`, IG Media, Insights, Comments):
+
+- **Tag delle persone (`user_tags`):**
+  - foto (anche negli elementi di un carosello): username + x/y obbligatori;
+  - storie: x/y facoltativi;
+  - video e reel: solo username.
+- **Collaboratori (`collaborators`):** fino a 3 username, per foto, caroselli e reel. Il
+  riferimento li elenca senza dire se valgano con Instagram Login; la *lettura* dei
+  collaboratori invece è indicata come «solo Facebook Login». Se Meta li rifiuta, il post
+  fallisce con il messaggio di Meta e basta riprovarlo senza collaboratori. **Da verificare
+  col primo post reale.**
+- **Opzioni dei reel:** `cover_url` (foto caricata, JPEG; se c'è, `thumb_offset` non si
+  invia), `thumb_offset`, `audio_name`, `trial_params.graduation_strategy`
+  (`MANUAL` | `SS_PERFORMANCE`).
+- **Testo alternativo (`alt_text`):** solo per le foto, non per storie e reel.
+- **Primo commento e commenti disattivati:**
+  - partono dopo la pubblicazione, nello stesso giro dello scheduler;
+  - non rendono mai `failed` un post già pubblicato;
+  - in caso di errore: 5 tentativi con attesa crescente, poi una notifica;
+  - l'id del commento viene salvato subito, così il commento non si ripete.
+- **Statistiche:**
+  - `like_count` e `comments_count`, più gli insights per formato (feed, reel, storia);
+  - aggiornate ogni 3 ore nelle prime 48, poi una volta al giorno, fino a 30 giorni;
+  - per le storie solo nelle prime 24 ore;
+  - se una metrica non è disponibile, si richiedono una alla volta e si tiene quello che c'è.
+- **Permessi:**
+  - `instagram_business_manage_comments` e `instagram_business_manage_insights` vengono
+    richiesti al collegamento ma sono facoltativi;
+  - se mancano, l'account NON diventa "da ricollegare".
+- **Rimasto fuori:**
+  - prodotti, partnership a pagamento, sondaggi: solo con Facebook Login;
+  - luogo (`location_id`): serve la ricerca delle Pagine Facebook;
+  - eliminazione dei post: con Instagram Login non è disponibile.
+- **Asset statici:** la versione è un hash dei file, usato nelle pagine e nel service worker.
+  Così telefoni e PWA scaricano subito JS e CSS nuovi dopo un deploy.
+
 ## Scelte prese in Fase 5
 
 - **Immagine:** `python:3.12-slim-bookworm` con venv creato da `uv` (solo dipendenze di

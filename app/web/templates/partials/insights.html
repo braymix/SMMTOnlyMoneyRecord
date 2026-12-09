@@ -1,0 +1,21 @@
+{# Statistiche del post. Aggiornate dallo scheduler; il bottone forza un aggiornamento. #}
+<section class="card" id="insights">
+  <div class="card-head">
+    <h2>Statistiche</h2>
+    <button class="btn small" type="button" hx-post="/posts/{{ post.id }}/insights" hx-target="#insights" hx-swap="outerHTML">Aggiorna</button>
+  </div>
+  {% set data = post.insights or {} %}
+  {% if data %}
+    <div class="stats-grid">
+      {% for key, label in INSIGHT_LABELS %}
+        {% if key in data %}
+          <div class="stat"><span class="stat-num">{{ data[key]|metric(key) }}</span><span class="stat-label">{{ label }}</span></div>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% else %}
+    <p class="muted">Ancora nessun dato: Instagram li rende disponibili dopo un po' (fino a 48 ore).</p>
+  {% endif %}
+  {% if post.insights_error %}<p class="warn-text small">{{ post.insights_error }}</p>{% endif %}
+  <p class="muted small">{% if post.insights_at %}Aggiornate {{ post.insights_at|relative }}. {% endif %}{% if post.format == PostFormat.STORY %}Per le storie Instagram fornisce i dati solo nelle prime 24 ore.{% else %}Si aggiornano da sole per 30 giorni.{% endif %}</p>
+</section>

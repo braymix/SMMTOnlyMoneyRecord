@@ -48,9 +48,11 @@
   <fieldset class="card">
     <legend>Media</legend>
     <ol id="media-list" class="media-list">
-      {% for m in media %}
-      <li class="media-item" data-id="{{ m.id }}">
+      {% for m, tags_json, alt in media_items %}
+      <li class="media-item" data-id="{{ m.id }}" data-kind="{{ m.kind.value }}" data-url="/uploads/{{ m.id }}/file">
         <input type="hidden" name="media_ids" value="{{ m.id }}">
+        <input type="hidden" name="item_tags" value="{{ tags_json }}">
+        <input type="hidden" name="alt_texts" value="{{ alt }}">
         {% if m.kind.value == "video" %}<video src="/uploads/{{ m.id }}/file" muted playsinline preload="metadata"></video>{% else %}<img src="/uploads/{{ m.id }}/file" alt="" loading="lazy">{% endif %}
         <span class="media-meta"><span class="media-name">{{ m.original_filename }}</span><span class="muted small">{{ m.width }}×{{ m.height }}{% if m.duration_s %} · {{ m.duration_s|round(1) }} s{% endif %}</span><span class="media-msg"></span></span>
         <span class="media-actions"><button type="button" class="icon-btn" data-move="-1" aria-label="Sposta su">↑</button><button type="button" class="icon-btn" data-move="1" aria-label="Sposta giù">↓</button><button type="button" class="icon-btn danger" data-remove aria-label="Rimuovi">✕</button></span>
@@ -82,6 +84,47 @@
       <label>Ora <input type="time" name="time" value="{{ form.time }}"></label>
     </div>
     <p class="hint">Ora italiana (Europe/Rome).</p>
+  </fieldset>
+
+  <fieldset class="card" id="collab-box">
+    <legend>Collaborazione e commenti</legend>
+    <label class="field" data-not-story>Collaboratori <span class="muted small">(post condiviso, max 3)</span>
+      <input type="text" name="collaborators" value="{{ form.collaborators }}" placeholder="@profilo1, @profilo2" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </label>
+    <p class="hint" data-not-story>Ricevono un invito su Instagram: quando lo accettano, il post compare anche sul loro profilo con i like e i commenti in comune. Per taggare persone su una foto usa «Tag» sotto il media.</p>
+    <label class="field" data-not-story>Primo commento
+      <textarea name="first_comment" rows="2" maxlength="2200" placeholder="Pubblicato subito dopo il post, dal tuo account (es. hashtag)">{{ form.first_comment }}</textarea>
+    </label>
+    <label class="check" data-not-story><input type="checkbox" name="comments_disabled" value="true" {% if form.comments_disabled %}checked{% endif %}><span>Disattiva i commenti</span></label>
+    <p class="hint" data-story-only>Le storie non hanno collaboratori né commenti. Puoi comunque taggare persone con «Tag» sotto il media.</p>
+  </fieldset>
+
+  <fieldset class="card" id="reel-box">
+    <legend>Opzioni del reel</legend>
+    <div class="field">Copertina
+      <input type="hidden" name="cover_media_id" id="cover-id" value="{{ cover.id if cover else '' }}">
+      <div class="cover-row">
+        <img id="cover-preview" alt="Copertina" {% if cover %}src="/uploads/{{ cover.id }}/file"{% else %}hidden{% endif %}>
+        <label class="btn small">Scegli foto<input id="cover-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" hidden></label>
+        <button type="button" class="btn small" id="cover-clear" {% if not cover %}hidden{% endif %}>Togli</button>
+      </div>
+      <span class="hint" id="cover-msg">Facoltativa, 9:16. Senza copertina puoi scegliere un fotogramma del video.</span>
+    </div>
+    <label class="field" id="thumb-field">Fotogramma di copertina (secondo)
+      <input type="number" name="thumb_offset_s" value="{{ form.thumb_offset_s }}" min="0" step="0.1" inputmode="decimal" placeholder="0">
+    </label>
+    <label class="field">Nome dell'audio originale
+      <input type="text" name="audio_name" value="{{ form.audio_name }}" maxlength="200" placeholder="Audio originale">
+    </label>
+    <p class="hint">Si può rinominare una sola volta.</p>
+    <label class="field">Reel di prova
+      <select name="trial_strategy">
+        <option value="" {% if not form.trial_strategy %}selected{% endif %}>No, pubblica normalmente</option>
+        <option value="MANUAL" {% if form.trial_strategy == "MANUAL" %}selected{% endif %}>Sì, lo condivido io dall'app se va bene</option>
+        <option value="SS_PERFORMANCE" {% if form.trial_strategy == "SS_PERFORMANCE" %}selected{% endif %}>Sì, condiviso in automatico se va bene</option>
+      </select>
+    </label>
+    <p class="hint">Un reel di prova viene mostrato prima solo a chi non ti segue.</p>
   </fieldset>
 
   <details class="card">

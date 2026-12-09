@@ -5,14 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
 from app.db.models import PushSubscription
 from app.services.notify import Notification
 from app.web.deps import PROTECTED, ServicesDep
-from app.web.templating import STATIC_DIR, render
+from app.web.templating import ASSET_VERSION, STATIC_DIR, render
 
 public_router = APIRouter()
 router = APIRouter(dependencies=PROTECTED)
@@ -48,11 +48,14 @@ async def manifest() -> JSONResponse:
     return JSONResponse(body, media_type="application/manifest+json")
 
 
+_SW_SOURCE = (STATIC_DIR / "sw.js").read_text().replace("__ASSET_VERSION__", ASSET_VERSION)
+
+
 @public_router.get("/sw.js", include_in_schema=False)
-async def service_worker() -> FileResponse:
+async def service_worker() -> Response:
     # Servito dalla radice perché lo scope del service worker sia "/".
-    return FileResponse(
-        STATIC_DIR / "sw.js",
+    return Response(
+        _SW_SOURCE,
         media_type="text/javascript",
         headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
     )

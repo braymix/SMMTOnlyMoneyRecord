@@ -19,6 +19,16 @@ Content Publishing). Interfaccia web installabile come app sul telefono, con not
 - Nessuna doppia pubblicazione: lock nel database, passi salvati, ripresa dopo un crash e
   riconciliazione con i media già pubblicati.
 - Modalità prova (`DRY_RUN` o per singolo post): tutti i controlli, nessuna pubblicazione.
+- Opzioni di Instagram:
+  - **post in collaborazione**: fino a 3 collaboratori, per foto, caroselli e reel;
+  - **tag delle persone**: si tocca la foto nel punto giusto; nei video e nelle storie basta
+    lo username;
+  - **testo alternativo** delle foto;
+  - per i reel: **copertina** o fotogramma, nome dell'audio, **reel di prova**.
+- Dopo la pubblicazione:
+  - **primo commento** automatico e **commenti disattivati**;
+  - **statistiche** (visualizzazioni, account raggiunti, like, salvataggi…), aggiornate da
+    sole per 30 giorni.
 - Import di calendari CSV/YAML con anteprima riga per riga ([`examples/`](examples/)).
 - Token cifrati (Fernet) e rinnovati da soli; log JSON senza token né URL firmati.
 - Orari inseriti e mostrati in ora italiana, salvati in UTC (gestiti i cambi d'ora).

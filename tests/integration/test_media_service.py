@@ -146,3 +146,41 @@ async def test_purge_media(services: Services, tmp_path: Path) -> None:
     assert await services.store.exists(failed.storage_key)
     assert await services.store.exists(queued.storage_key)
     assert await purge_media(services.db, services.store, now=utcnow(), retention_days=7) == 0
+
+
+async def test_purge_keeps_reel_cover_while_post_queued_and_uses_published_at(
+    services: Services, tmp_path: Path
+) -> None:
+    acc = await add_account(services)
+    video = await add_video(services, tmp_path)
+    cover = await add_image(services, tmp_path, name="c.jpg", size=(1080, 1920))
+    [post] = await services.posts.create(
+        PostInput(
+            account_ids=[acc.id],
+            format=PostFormat.REEL,
+            media_ids=[video.id],
+            mode=Mode.NOW,
+            cover_media_id=cover.id,
+        )
+    )
+    old = utcnow() - timedelta(days=10)
+    async with services.db.session() as s:
+        await s.execute(update(MediaAsset).values(created_at=old))
+        await s.execute(update(Post).where(Post.id == post.id).values(updated_at=old))
+        await s.commit()
+    # in coda: la copertina resta anche se "vecchia"
+    assert await purge_media(services.db, services.store, now=utcnow(), retention_days=7) == 0
+    # pubblicato da 10 giorni, ma aggiornato ieri (statistiche): conta la pubblicazione
+    async with services.db.session() as s:
+        await s.execute(
+            update(Post)
+            .where(Post.id == post.id)
+            .values(
+                status=PostStatus.PUBLISHED,
+                published_at=old,
+                updated_at=utcnow() - timedelta(days=1),
+            )
+        )
+        await s.commit()
+    assert await purge_media(services.db, services.store, now=utcnow(), retention_days=7) == 2
+    assert not await services.store.exists(cover.storage_key)

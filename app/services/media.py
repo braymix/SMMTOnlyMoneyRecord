@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import CompoundSelect, func, or_, select, union
 
 from app.db.models import MediaAsset, Post, PostMedia
 from app.db.session import Database
@@ -217,12 +217,20 @@ async def purge_media(
     old = now - timedelta(days=retention_days)
     orphan_cutoff = now - timedelta(days=orphan_days)
     async with db.session() as s:
-        in_use = (
-            select(PostMedia.media_asset_id)
-            .join(Post)
-            .where(or_(Post.status.in_(keep_statuses), Post.updated_at > old))
+        # published_at e non updated_at: l'aggiornamento delle statistiche tocca il post
+        # ma non deve allungare la vita dei file.
+        keep = or_(
+            Post.status.in_(keep_statuses),
+            func.coalesce(Post.published_at, Post.updated_at) > old,
         )
-        linked = select(PostMedia.media_asset_id)
+        in_use: CompoundSelect[tuple[int]] = union(
+            select(PostMedia.media_asset_id).join(Post).where(keep),
+            select(Post.cover_media_id).where(keep, Post.cover_media_id.is_not(None)),
+        )
+        linked: CompoundSelect[tuple[int]] = union(
+            select(PostMedia.media_asset_id),
+            select(Post.cover_media_id).where(Post.cover_media_id.is_not(None)),
+        )
         candidates = (
             (
                 await s.execute(

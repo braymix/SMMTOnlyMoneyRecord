@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar as cal
+import json
 import shutil
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -27,6 +28,7 @@ from app.domain.timeutil import (
 )
 from app.logs import get_logger
 from app.media.validate import MediaValidationError
+from app.meta.options import TRIAL_STRATEGIES, UserTag, parse_usernames, tags_from_json
 from app.services.container import Services
 from app.services.media import validate_for_format
 from app.services.posts import Mode, PostError, PostInput, load_options
@@ -57,6 +59,29 @@ class PostForm:
     dry_run: bool = False
     is_ai_generated: bool = False
     share_to_feed: bool = True
+    # opzioni Instagram (item_tags/alt_texts allineati a media_ids)
+    item_tags: list[str] = field(default_factory=list)
+    alt_texts: list[str] = field(default_factory=list)
+    collaborators: str = ""
+    first_comment: str = ""
+    comments_disabled: bool = False
+    cover_media_id: str = ""
+    thumb_offset_s: str = ""
+    audio_name: str = ""
+    trial_strategy: str = ""
+
+    def item_tags_at(self, i: int) -> str:
+        return self.item_tags[i] if i < len(self.item_tags) else "[]"
+
+    def alt_text_at(self, i: int) -> str:
+        return self.alt_texts[i] if i < len(self.alt_texts) else ""
+
+
+def _parse_tags(raw: str) -> list[UserTag]:
+    try:
+        return tags_from_json(json.loads(raw or "[]"))
+    except (ValueError, TypeError):
+        return []
 
 
 def form_dependency(
@@ -70,6 +95,15 @@ def form_dependency(
     dry_run: Annotated[bool, Form()] = False,
     is_ai_generated: Annotated[bool, Form()] = False,
     share_to_feed: Annotated[bool, Form()] = False,
+    item_tags: Annotated[list[str] | None, Form()] = None,
+    alt_texts: Annotated[list[str] | None, Form()] = None,
+    collaborators: Annotated[str, Form()] = "",
+    first_comment: Annotated[str, Form()] = "",
+    comments_disabled: Annotated[bool, Form()] = False,
+    cover_media_id: Annotated[str, Form()] = "",
+    thumb_offset_s: Annotated[str, Form()] = "",
+    audio_name: Annotated[str, Form()] = "",
+    trial_strategy: Annotated[str, Form()] = "",
 ) -> PostForm:
     return PostForm(
         account_ids=account_ids or [],
@@ -82,6 +116,15 @@ def form_dependency(
         dry_run=dry_run,
         is_ai_generated=is_ai_generated,
         share_to_feed=share_to_feed,
+        item_tags=item_tags or [],
+        alt_texts=[a.replace("\r\n", "\n") for a in alt_texts or []],
+        collaborators=collaborators.strip(),
+        first_comment=first_comment.replace("\r\n", "\n").strip(),
+        comments_disabled=comments_disabled,
+        cover_media_id=cover_media_id.strip(),
+        thumb_offset_s=thumb_offset_s.strip().replace(",", "."),
+        audio_name=audio_name.strip(),
+        trial_strategy=trial_strategy.strip(),
     )
 
 
@@ -117,6 +160,17 @@ def to_input(form: PostForm, tz: str) -> tuple[PostInput, list[str]]:
             problems.append("Data o ora non valida")
     elif mode is Mode.SCHEDULE and (form.date or form.time):
         problems.append("Indica sia la data sia l'ora")
+    reel = fmt is PostFormat.REEL
+    thumb_ms: int | None = None
+    if reel and form.thumb_offset_s:
+        try:
+            thumb_ms = round(float(form.thumb_offset_s) * 1000)
+        except ValueError:
+            problems.append("Secondo del fotogramma di copertina non valido")
+    cover_id = int(form.cover_media_id) if reel and form.cover_media_id.isdigit() else None
+    trial = form.trial_strategy if reel and form.trial_strategy else None
+    if trial is not None and trial not in TRIAL_STRATEGIES:
+        problems.append("Modalità del reel di prova non valida")
     if problems:
         raise PostError(problems)
     data = PostInput(
@@ -129,6 +183,15 @@ def to_input(form: PostForm, tz: str) -> tuple[PostInput, list[str]]:
         dry_run=form.dry_run,
         is_ai_generated=form.is_ai_generated,
         share_to_feed=form.share_to_feed if fmt is PostFormat.REEL else True,
+        item_tags=[_parse_tags(form.item_tags_at(i)) for i in range(len(form.media_ids))],
+        alt_texts=[form.alt_text_at(i) for i in range(len(form.media_ids))],
+        collaborators=parse_usernames(form.collaborators) if fmt is not PostFormat.STORY else [],
+        first_comment=form.first_comment if fmt is not PostFormat.STORY else "",
+        comments_disabled=form.comments_disabled and fmt is not PostFormat.STORY,
+        cover_media_id=cover_id,
+        thumb_offset_ms=thumb_ms if cover_id is None else None,
+        audio_name=form.audio_name if reel else "",
+        trial_strategy=trial,
     )
     return data, notes
 
@@ -146,6 +209,17 @@ def form_from_post(post: Post, tz: str) -> PostForm:
         dry_run=post.dry_run,
         is_ai_generated=post.is_ai_generated,
         share_to_feed=post.share_to_feed,
+        item_tags=[json.dumps(link.user_tags or []) for link in post.media_links],
+        alt_texts=[link.alt_text for link in post.media_links],
+        collaborators=", ".join(post.collaborators or []),
+        first_comment=post.first_comment,
+        comments_disabled=post.comments_disabled,
+        cover_media_id=str(post.cover_media_id or ""),
+        thumb_offset_s=(
+            f"{post.thumb_offset_ms / 1000:g}" if post.thumb_offset_ms is not None else ""
+        ),
+        audio_name=post.audio_name,
+        trial_strategy=post.trial_strategy or "",
     )
 
 
@@ -162,12 +236,26 @@ async def _form_context(sv: Services, form: PostForm) -> dict[str, Any]:
             .scalars()
             .all()
         )
-        media: list[MediaAsset] = []
-        for mid in form.media_ids:
+        # (asset, tag JSON, alt text): gli indici del form restano allineati ai media.
+        items: list[tuple[MediaAsset, str, str]] = []
+        for i, mid in enumerate(form.media_ids):
             asset = await s.get(MediaAsset, mid)
             if asset is not None and asset.deleted_at is None:
-                media.append(asset)
-    return {"form": form, "accounts": accounts, "media": media, "formats": list(PostFormat)}
+                tags = [t.as_json() for t in _parse_tags(form.item_tags_at(i))]
+                items.append((asset, json.dumps(tags), form.alt_text_at(i)))
+        cover = None
+        if form.cover_media_id.isdigit():
+            cover = await s.get(MediaAsset, int(form.cover_media_id))
+            if cover is not None and cover.deleted_at is not None:
+                cover = None
+    return {
+        "form": form,
+        "accounts": accounts,
+        "media_items": items,
+        "cover": cover,
+        "formats": list(PostFormat),
+        "trial_strategies": TRIAL_STRATEGIES,
+    }
 
 
 def _go(request: Request, url: str) -> Response:
@@ -442,6 +530,20 @@ async def retry_post(request: Request, sv: ServicesDep, post_id: int) -> Respons
 @router.post("/posts/{post_id}/publish-now")
 async def publish_now(request: Request, sv: ServicesDep, post_id: int) -> Response:
     return await _action(request, sv, post_id, "now")
+
+
+@router.post("/posts/{post_id}/insights")
+async def refresh_insights(request: Request, sv: ServicesDep, post_id: int) -> Response:
+    """Aggiornamento manuale delle statistiche (risponde col partial per HTMX)."""
+    post = await sv.posts.get(post_id)
+    if post is None:
+        raise HTTPException(404)
+    if post.status is PostStatus.PUBLISHED and post.ig_media_id and not post.dry_run:
+        await sv.engagement.refresh_insights(post_id)
+        post = await sv.posts.get(post_id)
+    if request.headers.get("hx-request") != "true":
+        return RedirectResponse(f"/posts/{post_id}", status_code=303)
+    return render(request, "partials/insights.html", {"post": post})
 
 
 # --- upload ---------------------------------------------------------------------------------

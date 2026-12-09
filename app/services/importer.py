@@ -17,9 +17,18 @@ YAML:
         dry_run: false
         is_ai_generated: false
         share_to_feed: true
+        collaborators: [amico1, amico2]   # post condiviso, max 3 (non per le storie)
+        first_comment: "#hashtag ..."     # pubblicato subito dopo il post
+        comments_disabled: false
+        tags:                      # persone taggate: una lista per ogni media, nell'ordine
+          - ["@mario", {username: lucia, x: 0.3, y: 0.6}]
+        # con un solo media basta una lista semplice: tags: ["@mario", "@lucia"]
+        # foto del feed senza x/y: tag al centro della foto
 
-CSV: account,format,scheduled_at,caption,media,dry_run,is_ai_generated,share_to_feed
-     (più account separati da ';', più media separati da '|').
+CSV: account,format,scheduled_at,caption,media,dry_run,is_ai_generated,share_to_feed,
+     collaborators,first_comment,comments_disabled
+     (più account separati da ';', più media separati da '|', collaboratori da ';').
+     I tag delle persone si indicano solo nel YAML.
 """
 
 from __future__ import annotations
@@ -39,6 +48,15 @@ from app.db.session import Database
 from app.domain.enums import PostFormat
 from app.domain.timeutil import NonExistentTimeError, parse_local, utcnow
 from app.media.validate import MediaValidationError
+from app.meta.options import (
+    ItemOptions,
+    PostOptions,
+    UserTag,
+    check_options,
+    parse_usernames,
+    tags_from_json,
+    tags_need_position,
+)
 from app.services.accounts import find_account
 from app.services.media import MediaService, kind_from_filename
 from app.services.posts import Mode, PostError, PostInput, PostService
@@ -63,6 +81,10 @@ class RowPlan:
     dry_run: bool = False
     is_ai_generated: bool = False
     share_to_feed: bool = True
+    collaborators: list[str] = field(default_factory=list)
+    first_comment: str = ""
+    comments_disabled: bool = False
+    user_tags: list[list[UserTag]] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -104,6 +126,51 @@ def _list(value: Any, sep: str) -> list[str]:
     if isinstance(value, list | tuple):
         return [str(v).strip() for v in value if str(v).strip()]
     return [p.strip() for p in str(value).split(sep) if p.strip()]
+
+
+def _tags(value: Any, n_media: int) -> list[list[UserTag]]:
+    """`tags` del YAML -> una lista di tag per ogni media."""
+    if not value:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("«tags» deve essere una lista")
+    flat = all(not isinstance(v, list) for v in value)
+    groups = [value] if flat and n_media <= 1 else value
+    if flat and n_media > 1:
+        raise ValueError("con più media «tags» va indicato come una lista per ogni media")
+    out: list[list[UserTag]] = []
+    for group in groups:
+        items = group if isinstance(group, list) else [group]
+        raw = [{"username": v} if isinstance(v, str) else v for v in items]
+        out.append(tags_from_json(raw))
+    if len(out) > n_media:
+        raise ValueError(f"tag indicati per {len(out)} media, ma i media sono {n_media}")
+    return out
+
+
+def _check_row_options(row: RowPlan, fmt: PostFormat) -> None:
+    """Controlla tag/collaboratori/commenti senza scaricare i media (tipo dal nome del file)."""
+    kinds = [kind_from_filename(urlsplit(r).path or r) for r in row.media]
+    for i, tags in enumerate(row.user_tags):
+        if not tags_need_position(fmt, kinds[i]):
+            continue
+        fixed = [
+            t if t.x is not None and t.y is not None else UserTag(t.username, 0.5, 0.5)
+            for t in tags
+        ]
+        if fixed != tags:
+            row.warnings.append(f"media {i + 1}: tag senza posizione messi al centro della foto")
+        row.user_tags[i] = fixed
+    items = [
+        ItemOptions(kind, tuple(row.user_tags[i]) if i < len(row.user_tags) else ())
+        for i, kind in enumerate(kinds)
+    ]
+    opts = PostOptions(
+        collaborators=tuple(row.collaborators),
+        first_comment=row.first_comment,
+        comments_disabled=row.comments_disabled,
+    )
+    row.errors += check_options(fmt, items, opts)
 
 
 def parse_records(content: str, kind: str) -> tuple[list[dict[str, Any]], str | None]:
@@ -207,6 +274,15 @@ class Importer:
                 row.dry_run = _bool(rec.get("dry_run"), False)
                 row.is_ai_generated = _bool(rec.get("is_ai_generated"), False)
                 row.share_to_feed = _bool(rec.get("share_to_feed"), True)
+                row.collaborators = parse_usernames(_list(rec.get("collaborators"), ";"))
+                row.first_comment = str(rec.get("first_comment") or "").strip()
+                row.comments_disabled = _bool(rec.get("comments_disabled"), False)
+                try:
+                    row.user_tags = _tags(rec.get("tags"), len(row.media))
+                except ValueError as exc:
+                    row.errors.append(str(exc))
+                if row.format is not None and row.media:
+                    _check_row_options(row, row.format)
                 rows.append(row)
         return ImportPlan(rows=rows, base_dir=base_dir)
 
@@ -242,6 +318,10 @@ class Importer:
                 dry_run=row.dry_run,
                 is_ai_generated=row.is_ai_generated,
                 share_to_feed=row.share_to_feed,
+                collaborators=row.collaborators,
+                first_comment=row.first_comment,
+                comments_disabled=row.comments_disabled,
+                item_tags=row.user_tags,
             )
             for row in plan.rows
         ]

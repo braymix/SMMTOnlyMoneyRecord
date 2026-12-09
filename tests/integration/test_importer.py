@@ -166,3 +166,81 @@ async def test_empty_and_too_many(services: Services) -> None:
     rows = "\n".join("  - {account: x}" for _ in range(501))
     with pytest.raises(ImportFormatError, match="Troppe"):
         await importer(services).plan(f"posts:\n{rows}", "yaml")
+
+
+async def test_yaml_tags_collaborators_and_comments(services: Services, tmp_path: Path) -> None:
+    await add_account(services, name="Gruppo", username="gruppo")
+    make_media(tmp_path)
+    content = f"""
+posts:
+  - account: gruppo
+    format: carousel
+    at: {future_local()}
+    media: [a.jpg, b.jpg]
+    collaborators: ["@lucia", anna]
+    first_comment: "#primo"
+    comments_disabled: true
+    tags:
+      - ["@mario", {{username: lucia, x: 0.2, y: 0.8}}]
+      - []
+"""
+    imp = importer(services)
+    plan = await imp.plan(content, "yaml", tmp_path)
+    assert plan.ok, [r.errors for r in plan.rows]
+    assert any("al centro" in w for w in plan.rows[0].warnings)
+    [post_id] = (await imp.apply(plan)).created_post_ids
+    post = await services.posts.get(post_id)
+    assert post is not None
+    assert post.collaborators == ["lucia", "anna"]
+    assert post.first_comment == "#primo"
+    assert post.comments_disabled is True
+    assert post.media_links[0].user_tags == [
+        {"username": "mario", "x": 0.5, "y": 0.5},
+        {"username": "lucia", "x": 0.2, "y": 0.8},
+    ]
+    assert post.media_links[1].user_tags == []
+
+
+async def test_yaml_single_media_flat_tags_and_errors(services: Services, tmp_path: Path) -> None:
+    await add_account(services, name="Gruppo", username="gruppo")
+    make_media(tmp_path)
+    content = f"""
+posts:
+  - account: gruppo
+    format: story
+    at: {future_local()}
+    media: [a.jpg]
+    tags: ["@mario"]
+    collaborators: [lucia]
+  - account: gruppo
+    format: carousel
+    at: {future_local()}
+    media: [a.jpg, b.jpg]
+    tags: ["@mario"]
+  - account: gruppo
+    format: photo
+    at: {future_local()}
+    media: [a.jpg]
+    tags: "mario"
+"""
+    plan = await importer(services).plan(content, "yaml", tmp_path)
+    story, flat_multi, not_list = plan.rows
+    assert story.user_tags[0][0].username == "mario"
+    assert any("storie" in e for e in story.errors)
+    assert any("una lista per ogni media" in e for e in flat_multi.errors)
+    assert any("deve essere una lista" in e for e in not_list.errors)
+
+
+async def test_csv_collaborators_and_first_comment(services: Services, tmp_path: Path) -> None:
+    await add_account(services, name="Gruppo", username="gruppo")
+    make_media(tmp_path)
+    content = (
+        "account,format,scheduled_at,media,collaborators,first_comment,comments_disabled\n"
+        f"gruppo,photo,{future_local()},a.jpg,lucia;@anna,#ciao,sì\n"
+    )
+    plan = await importer(services).plan(content, "csv", tmp_path)
+    assert plan.ok, [r.errors for r in plan.rows]
+    row = plan.rows[0]
+    assert row.collaborators == ["lucia", "anna"]
+    assert row.first_comment == "#ciao"
+    assert row.comments_disabled is True

@@ -129,6 +129,17 @@ class Post(Base):
     status: Mapped[PostStatus] = mapped_column(StrEnumType(PostStatus), default=PostStatus.DRAFT)
     dry_run: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    # opzioni Instagram (vedi app/meta/publisher.py per quali formati le accettano)
+    collaborators: Mapped[list[Any]] = mapped_column(JSON, default=list)  # max 3 username
+    first_comment: Mapped[str] = mapped_column(Text, default="")
+    comments_disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    cover_media_id: Mapped[int | None] = mapped_column(
+        ForeignKey("media_assets.id", ondelete="SET NULL")
+    )
+    thumb_offset_ms: Mapped[int | None]
+    audio_name: Mapped[str] = mapped_column(String(200), default="")
+    trial_strategy: Mapped[str | None] = mapped_column(String(32))  # MANUAL | SS_PERFORMANCE
+
     # retry
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime | None]
@@ -152,10 +163,23 @@ class Post(Base):
     permalink: Mapped[str | None] = mapped_column(String(500))
     published_at: Mapped[datetime | None]
 
+    # azioni dopo la pubblicazione (primo commento, commenti disattivati): non fanno fallire
+    # un post già uscito; se restano da fare le riprende lo scheduler.
+    followup_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    followup_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    first_comment_id: Mapped[str | None] = mapped_column(String(64))
+    followup_error: Mapped[str | None] = mapped_column(Text)
+
+    # statistiche (insights), ultimo aggiornamento
+    insights: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    insights_at: Mapped[datetime | None]
+    insights_error: Mapped[str | None] = mapped_column(Text)
+
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
     account: Mapped[Account] = relationship(back_populates="posts")
+    cover: Mapped[MediaAsset | None] = relationship(foreign_keys=[cover_media_id], lazy="joined")
     media_links: Mapped[list[PostMedia]] = relationship(
         back_populates="post", order_by="PostMedia.position", cascade="all, delete-orphan"
     )
@@ -175,6 +199,9 @@ class PostMedia(Base):
         ForeignKey("media_assets.id", ondelete="RESTRICT"), primary_key=True
     )
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # [{"username": "...", "x": 0.5, "y": 0.4}]; x/y solo per immagini (facoltativi nelle storie)
+    user_tags: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    alt_text: Mapped[str] = mapped_column(Text, default="")
 
     post: Mapped[Post] = relationship(back_populates="media_links")
     media: Mapped[MediaAsset] = relationship(lazy="joined")

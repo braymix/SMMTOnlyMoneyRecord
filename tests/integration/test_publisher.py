@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -12,6 +13,7 @@ import respx
 from app.domain.enums import MediaKind, PostFormat, PublishStep
 from app.domain.timeutil import utcnow
 from app.meta import errors as e
+from app.meta.options import UserTag
 from app.meta.publisher import (
     MediaItem,
     Publisher,
@@ -487,3 +489,113 @@ async def test_dry_run_makes_no_writes(publisher: Publisher) -> None:
     assert progress.steps[-1] is PublishStep.DONE
     for call in respx.calls:
         assert call.request.method == "GET"
+
+
+# --- opzioni: tag, collaboratori, reel ------------------------------------------------
+
+
+@respx.mock
+async def test_photo_with_tags_alt_and_collaborators(publisher: Publisher) -> None:
+    mock_account()
+    create = respx.post(f"{BASE}/{IG_USER}/media").respond(json={"id": "C1"})
+    respx.get(f"{BASE}/C1").respond(json={"status_code": "FINISHED"})
+    mock_publish()
+    item = MediaItem(MediaKind.IMAGE, IMG.url, (UserTag("mario", 0.25, 0.75),), "Al mare")
+    await publisher.publish(req(media=(item,), collaborators=("lucia", "anna")))
+    sent = form(create)
+    assert json.loads(sent["user_tags"][0]) == [{"username": "mario", "x": 0.25, "y": 0.75}]
+    assert sent["alt_text"] == ["Al mare"]
+    assert json.loads(sent["collaborators"][0]) == ["lucia", "anna"]
+
+
+@respx.mock
+async def test_carousel_tags_on_children_collaborators_on_parent(publisher: Publisher) -> None:
+    mock_account()
+    create = respx.post(f"{BASE}/{IG_USER}/media")
+    create.side_effect = [
+        httpx.Response(200, json={"id": "K1"}),
+        httpx.Response(200, json={"id": "K2"}),
+        httpx.Response(200, json={"id": "P1"}),
+    ]
+    for cid in ("K1", "K2", "P1"):
+        respx.get(f"{BASE}/{cid}").respond(json={"status_code": "FINISHED"})
+    mock_publish()
+    tagged = MediaItem(MediaKind.IMAGE, IMG.url, (UserTag("mario", 0.5, 0.5),), "alt 1")
+    video = MediaItem(MediaKind.VIDEO, VID.url, (UserTag("lucia", 0.1, 0.1),))
+    await publisher.publish(req(PostFormat.CAROUSEL, (tagged, video), collaborators=("anna",)))
+    child1, child2, parent = (form(create, i) for i in range(3))
+    assert json.loads(child1["user_tags"][0]) == [{"username": "mario", "x": 0.5, "y": 0.5}]
+    assert child1["alt_text"] == ["alt 1"]
+    assert "collaborators" not in child1
+    # nei video del carosello il tag non ha posizione
+    assert json.loads(child2["user_tags"][0]) == [{"username": "lucia"}]
+    assert json.loads(parent["collaborators"][0]) == ["anna"]
+    assert "user_tags" not in parent
+
+
+@respx.mock
+async def test_reel_options(publisher: Publisher) -> None:
+    mock_account()
+    create = respx.post(f"{BASE}/{IG_USER}/media").respond(json={"id": "C1"})
+    respx.get(f"{BASE}/C1").respond(json={"status_code": "FINISHED"})
+    mock_publish()
+    await publisher.publish(
+        req(
+            PostFormat.REEL,
+            (VID,),
+            cover_url="https://app.example/media/cover.jpg?sig=x",
+            thumb_offset_ms=1500,
+            audio_name="Il nostro audio",
+            trial_strategy="SS_PERFORMANCE",
+            collaborators=("mario",),
+        )
+    )
+    sent = form(create)
+    assert sent["cover_url"] == ["https://app.example/media/cover.jpg?sig=x"]
+    assert "thumb_offset" not in sent  # con la copertina Meta lo ignorerebbe
+    assert sent["audio_name"] == ["Il nostro audio"]
+    assert json.loads(sent["trial_params"][0]) == {"graduation_strategy": "SS_PERFORMANCE"}
+    assert json.loads(sent["collaborators"][0]) == ["mario"]
+
+
+@respx.mock
+async def test_reel_thumb_offset_without_cover(publisher: Publisher) -> None:
+    mock_account()
+    create = respx.post(f"{BASE}/{IG_USER}/media").respond(json={"id": "C1"})
+    respx.get(f"{BASE}/C1").respond(json={"status_code": "FINISHED"})
+    mock_publish()
+    await publisher.publish(req(PostFormat.REEL, (VID,), thumb_offset_ms=2000))
+    assert form(create)["thumb_offset"] == ["2000"]
+
+
+@respx.mock
+async def test_story_tags_without_position(publisher: Publisher) -> None:
+    mock_account()
+    create = respx.post(f"{BASE}/{IG_USER}/media").respond(json={"id": "C1"})
+    respx.get(f"{BASE}/C1").respond(json={"status_code": "FINISHED"})
+    mock_publish()
+    item = MediaItem(MediaKind.IMAGE, IMG.url, (UserTag("mario"),))
+    await publisher.publish(req(PostFormat.STORY, (item,), caption=""))
+    sent = form(create)
+    assert json.loads(sent["user_tags"][0]) == [{"username": "mario"}]
+    assert "caption" not in sent
+
+
+@pytest.mark.parametrize(
+    ("fmt", "media", "kw", "match"),
+    [
+        (PostFormat.STORY, (IMG,), {"collaborators": ("a",)}, "collaboratori"),
+        (PostFormat.PHOTO, (IMG,), {"audio_name": "x"}, "Solo per i reel"),
+        (
+            PostFormat.PHOTO,
+            (MediaItem(MediaKind.IMAGE, IMG.url, (UserTag("a"),)),),
+            {},
+            "tocca la foto",
+        ),
+    ],
+)
+def test_check_request_rejects_bad_options(
+    fmt: PostFormat, media: tuple[MediaItem, ...], kw: dict[str, object], match: str
+) -> None:
+    with pytest.raises(e.MetaValidationError, match=match):
+        check_request(req(fmt, media, caption="", **kw))

@@ -37,10 +37,12 @@ from app.domain.timeutil import utcnow
 from app.logs import get_logger
 from app.media.validate import MediaValidationError
 from app.meta.errors import MetaError, MetaQuotaError, MetaTokenError
+from app.meta.options import tags_from_json
 from app.meta.publisher import MediaItem, Publisher, PublishRequest, PublishResult, PublishState
 from app.scheduler.lock import LockLostError, acquire, guarded_update
 from app.scheduler.retry import backoff_seconds
 from app.services.accounts import AccountService
+from app.services.engagement import followup_needed
 from app.services.events import record_event
 from app.services.media import MediaService, validate_for_format
 from app.services.notify import Notification, Notifier
@@ -185,16 +187,31 @@ class PublishRunner:
                 validate_for_format(asset, post.format)
                 if self._s.media_url_check:
                     await self._media.check_reachable(self._http, asset)
+            if post.cover is not None and self._s.media_url_check:
+                await self._media.check_reachable(self._http, post.cover)
         req = PublishRequest(
             post_id=post.id,
             ig_user_id=account.ig_user_id,
             token=token,
             format=post.format,
-            media=[MediaItem(a.kind, self._media.public_url(a)) for a in assets],
+            media=[
+                MediaItem(
+                    link.media.kind,
+                    self._media.public_url(link.media),
+                    user_tags=tuple(tags_from_json(link.user_tags)),
+                    alt_text=link.alt_text,
+                )
+                for link in post.media_links
+            ],
             caption=post.caption,
             is_ai_generated=post.is_ai_generated,
             share_to_feed=post.share_to_feed,
             dry_run=post.dry_run or self._s.dry_run,
+            collaborators=tuple(post.collaborators or ()),
+            cover_url=self._media.public_url(post.cover) if post.cover else None,
+            thumb_offset_ms=post.thumb_offset_ms,
+            audio_name=post.audio_name,
+            trial_strategy=post.trial_strategy,
         )
         state = PublishState(
             step=post.publish_step,
@@ -278,6 +295,9 @@ class PublishRunner:
                 "permalink": result.permalink,
                 "published_at": self._clock(),
                 "publish_step": PublishStep.DONE,
+                "followup_pending": not result.dry_run and followup_needed(post),
+                "followup_attempts": 0,
+                "followup_error": None,
                 "last_error_code": None,
                 "last_error_message": None,
                 "next_attempt_at": None,

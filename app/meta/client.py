@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from collections.abc import Mapping
@@ -32,6 +33,11 @@ OAUTH_AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
 OAUTH_TOKEN_URL = "https://api.instagram.com/oauth/access_token"  # noqa: S105 - è un URL
 
 PUBLISH_SCOPES = ("instagram_business_basic", "instagram_business_content_publish")
+# Facoltativi: servono per primo commento / commenti disattivati e per le statistiche.
+COMMENTS_SCOPE = "instagram_business_manage_comments"
+INSIGHTS_SCOPE = "instagram_business_manage_insights"
+OPTIONAL_SCOPES = (COMMENTS_SCOPE, INSIGHTS_SCOPE)
+REQUESTED_SCOPES = PUBLISH_SCOPES + OPTIONAL_SCOPES
 
 
 class ContainerStatus:
@@ -252,6 +258,53 @@ class InstagramClient:
             raise MetaError("Meta non ha restituito l'id del media pubblicato")
         return media_id
 
+    # --- dopo la pubblicazione (permesso instagram_business_manage_comments) ----
+
+    async def create_comment(self, media_id: str, token: SecretToken, message: str) -> str:
+        body = await self._request(
+            "POST", self._url(f"{media_id}/comments"), token=token, data={"message": message}
+        )
+        comment_id = str(_unwrap(body).get("id") or "")
+        if not comment_id:
+            raise MetaError("Meta non ha restituito l'id del commento")
+        return comment_id
+
+    async def set_comments_enabled(self, media_id: str, token: SecretToken, enabled: bool) -> None:
+        await self._request(
+            "POST",
+            self._url(media_id),
+            token=token,
+            data={"comment_enabled": "true" if enabled else "false"},
+        )
+
+    # --- statistiche (permesso instagram_business_manage_insights) ------------
+
+    async def get_media_counts(self, media_id: str, token: SecretToken) -> dict[str, int]:
+        """like_count / comments_count (like_count manca se il proprietario li nasconde)."""
+        body = await self._request(
+            "GET", self._url(media_id), token=token, params={"fields": "like_count,comments_count"}
+        )
+        data = _unwrap(body)
+        return {k: int(data[k]) for k in ("like_count", "comments_count") if k in data}
+
+    async def get_media_insights(
+        self, media_id: str, token: SecretToken, metrics: tuple[str, ...]
+    ) -> dict[str, float]:
+        body = await self._request(
+            "GET",
+            self._url(f"{media_id}/insights"),
+            token=token,
+            params={"metric": ",".join(metrics)},
+        )
+        out: dict[str, float] = {}
+        for item in body.get("data") or []:
+            if not isinstance(item, dict) or "name" not in item:
+                continue
+            value = _metric_value(item)
+            if value is not None:
+                out[str(item["name"])] = value
+        return out
+
     async def get_media(self, media_id: str, token: SecretToken) -> MediaInfo:
         body = await self._request(
             "GET",
@@ -280,7 +333,7 @@ class InstagramClient:
                 "client_id": self._app_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
-                "scope": ",".join(PUBLISH_SCOPES),
+                "scope": ",".join(REQUESTED_SCOPES),
                 "state": state,
             }
         )
@@ -369,18 +422,41 @@ def _media_info(data: dict[str, Any]) -> MediaInfo:
     )
 
 
+def _metric_value(item: Mapping[str, Any]) -> float | None:
+    """Gli insights arrivano come `values: [{value}]` o `total_value: {value}`."""
+    total = item.get("total_value")
+    if isinstance(total, dict) and isinstance(total.get("value"), int | float):
+        return float(total["value"])
+    values = item.get("values")
+    if isinstance(values, list) and values and isinstance(values[-1], dict):
+        v = values[-1].get("value")
+        if isinstance(v, int | float):
+            return float(v)
+    return None
+
+
 def _form(params: Mapping[str, Any]) -> dict[str, str]:
+    """Parametri form per Meta: oggetti e liste di oggetti/username in JSON, id in CSV."""
     out: dict[str, str] = {}
     for k, v in params.items():
         if v is None:
             continue
         if isinstance(v, bool):
             out[k] = "true" if v else "false"
+        elif isinstance(v, dict) or (
+            isinstance(v, list | tuple)
+            and (k in _JSON_LIST_PARAMS or any(isinstance(x, dict) for x in v))
+        ):
+            out[k] = json.dumps(list(v) if isinstance(v, tuple) else v, separators=(",", ":"))
         elif isinstance(v, list | tuple):
             out[k] = ",".join(str(x) for x in v)
         else:
             out[k] = str(v)
     return out
+
+
+# Liste che Meta vuole come array JSON anche quando contengono solo stringhe.
+_JSON_LIST_PARAMS = frozenset({"collaborators", "user_tags"})
 
 
 def _retry_after(resp: httpx.Response) -> float | None:

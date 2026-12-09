@@ -20,7 +20,14 @@ from sqlalchemy.sql.base import ExecutableOption
 
 from app.db.models import Account, MediaAsset, Post, PostMedia
 from app.db.session import Database
-from app.domain.enums import AccountStatus, EventKind, PostFormat, PostStatus, PublishStep
+from app.domain.enums import (
+    AccountStatus,
+    EventKind,
+    MediaKind,
+    PostFormat,
+    PostStatus,
+    PublishStep,
+)
 from app.domain.state import (
     InvalidTransitionError,
     ensure_transition,
@@ -30,6 +37,14 @@ from app.domain.state import (
 from app.domain.timeutil import utcnow
 from app.media.validate import MediaValidationError
 from app.meta.errors import MetaValidationError
+from app.meta.options import (
+    COVER_MAX_BYTES,
+    ItemOptions,
+    PostOptions,
+    UserTag,
+    check_options,
+    tags_allow_position,
+)
 from app.meta.publisher import check_structure
 from app.services.events import record_event
 from app.services.media import validate_for_format
@@ -61,14 +76,69 @@ class PostInput:
     dry_run: bool = False
     is_ai_generated: bool = False
     share_to_feed: bool = True
+    # opzioni Instagram; `item_tags`/`alt_texts` sono allineati a `media_ids`
+    item_tags: Sequence[Sequence[UserTag]] = ()
+    alt_texts: Sequence[str] = ()
+    collaborators: Sequence[str] = ()
+    first_comment: str = ""
+    comments_disabled: bool = False
+    cover_media_id: int | None = None
+    thumb_offset_ms: int | None = None
+    audio_name: str = ""
+    trial_strategy: str | None = None
     warnings: list[str] = field(default_factory=list)
+
+    def tags_for(self, i: int) -> Sequence[UserTag]:
+        return self.item_tags[i] if i < len(self.item_tags) else ()
+
+    def alt_for(self, i: int) -> str:
+        return self.alt_texts[i].strip() if i < len(self.alt_texts) else ""
+
+    def options(self) -> PostOptions:
+        return PostOptions(
+            collaborators=tuple(self.collaborators),
+            first_comment=self.first_comment.strip(),
+            comments_disabled=self.comments_disabled,
+            has_cover=self.cover_media_id is not None,
+            thumb_offset_ms=self.thumb_offset_ms,
+            audio_name=self.audio_name.strip(),
+            trial_strategy=self.trial_strategy,
+        )
 
 
 def load_options() -> list[ExecutableOption]:
     return [
         selectinload(Post.account),
         selectinload(Post.media_links).selectinload(PostMedia.media),
+        selectinload(Post.cover),
     ]
+
+
+def _media_links(data: PostInput, assets: Sequence[MediaAsset]) -> list[PostMedia]:
+    links: list[PostMedia] = []
+    for i, a in enumerate(assets):
+        with_pos = tags_allow_position(data.format, a.kind)
+        links.append(
+            PostMedia(
+                media_asset_id=a.id,
+                position=i,
+                user_tags=[t.as_param(with_pos) for t in data.tags_for(i)],
+                alt_text=data.alt_for(i) if a.kind is MediaKind.IMAGE else "",
+            )
+        )
+    return links
+
+
+def _apply_options(post: Post, data: PostInput) -> None:
+    opts = data.options()
+    reel = data.format is PostFormat.REEL
+    post.collaborators = list(opts.collaborators)
+    post.first_comment = opts.first_comment
+    post.comments_disabled = opts.comments_disabled
+    post.cover_media_id = data.cover_media_id if reel else None
+    post.thumb_offset_ms = opts.thumb_offset_ms if reel else None
+    post.audio_name = opts.audio_name if reel else ""
+    post.trial_strategy = opts.trial_strategy if reel else None
 
 
 class PostService:
@@ -127,6 +197,23 @@ class PostService:
                 except MediaValidationError as exc:
                     prefix = f"Elemento {i}: " if len(assets) > 1 else ""
                     problems += [prefix + p for p in exc.problems]
+            problems += check_options(
+                data.format,
+                [
+                    ItemOptions(a.kind, tuple(data.tags_for(i)), data.alt_for(i))
+                    for i, a in enumerate(assets)
+                ],
+                data.options(),
+                video_duration_s=assets[0].duration_s if len(assets) == 1 else None,
+            )
+        if data.cover_media_id is not None:
+            cover = await s.get(MediaAsset, data.cover_media_id)
+            if cover is None or cover.deleted_at is not None:
+                problems.append("Copertina non trovata: ricaricala")
+            elif cover.kind is not MediaKind.IMAGE or cover.mime != "image/jpeg":
+                problems.append("La copertina deve essere una foto (JPEG)")
+            elif cover.size_bytes > COVER_MAX_BYTES:
+                problems.append("La copertina supera 8 MB")
         elif data.caption:
             try:
                 check_structure(PostFormat.PHOTO, [], data.caption)
@@ -168,9 +255,8 @@ class PostService:
                         status=status,
                         dry_run=data.dry_run or self._default_dry_run,
                     )
-                    post.media_links = [
-                        PostMedia(media_asset_id=a.id, position=i) for i, a in enumerate(assets)
-                    ]
+                    _apply_options(post, data)
+                    post.media_links = _media_links(data, assets)
                     s.add(post)
                     posts.append(post)
             await s.flush()
@@ -211,11 +297,10 @@ class PostService:
             post.share_to_feed = data.share_to_feed
             post.dry_run = data.dry_run or self._default_dry_run
             post.next_attempt_at = None
+            _apply_options(post, data)
             post.media_links.clear()
             await s.flush()
-            post.media_links.extend(
-                PostMedia(media_asset_id=a.id, position=i) for i, a in enumerate(assets)
-            )
+            post.media_links.extend(_media_links(data, assets))
             record_event(
                 s, EventKind.PUBLISH, "Post modificato", account_id=post.account_id, post_id=post.id
             )

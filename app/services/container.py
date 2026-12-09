@@ -19,6 +19,7 @@ from app.meta.publisher import Publisher
 from app.scheduler.loop import Scheduler
 from app.scheduler.runner import PublishRunner
 from app.services.accounts import AccountService
+from app.services.engagement import EngagementService
 from app.services.media import MediaService, purge_media
 from app.services.notify import Notifier, build_notifier
 from app.services.posts import PostService
@@ -38,6 +39,7 @@ class Services:
     posts: PostService
     runner: PublishRunner
     scheduler: Scheduler
+    engagement: EngagementService
 
     async def aclose(self) -> None:
         await self.scheduler.stop()
@@ -80,8 +82,14 @@ def build_services(
             db, store, now=utcnow(), retention_days=settings.media_retention_days
         )
 
+    engagement = EngagementService(db, ig, accounts, notifier)
     scheduler = Scheduler(
-        db, runner, settings, refresh_tokens=accounts.refresh_expiring, purge_media=_purge
+        db,
+        runner,
+        settings,
+        refresh_tokens=accounts.refresh_expiring,
+        purge_media=_purge,
+        engagement=engagement.run_due,
     )
     return Services(
         settings=settings,
@@ -96,4 +104,5 @@ def build_services(
         posts=posts,
         runner=runner,
         scheduler=scheduler,
+        engagement=engagement,
     )

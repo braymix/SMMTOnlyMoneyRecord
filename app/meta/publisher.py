@@ -36,6 +36,7 @@ from app.meta.errors import (
     MetaReconcileError,
     MetaValidationError,
 )
+from app.meta.options import ItemOptions, PostOptions, UserTag, check_options, item_params
 
 log = get_logger("publisher")
 
@@ -49,6 +50,8 @@ HASHTAGS_MAX = 30
 class MediaItem:
     kind: MediaKind
     url: str
+    user_tags: tuple[UserTag, ...] = ()
+    alt_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,11 @@ class PublishRequest:
     is_ai_generated: bool = False
     share_to_feed: bool = True
     dry_run: bool = False
+    collaborators: tuple[str, ...] = ()
+    cover_url: str | None = None
+    thumb_offset_ms: int | None = None
+    audio_name: str = ""
+    trial_strategy: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +125,19 @@ def check_structure(fmt: PostFormat, kinds: Sequence[MediaKind], caption: str) -
 
 def check_request(req: PublishRequest) -> None:
     check_structure(req.format, [m.kind for m in req.media], req.caption)
+    problems = check_options(
+        req.format,
+        [ItemOptions(m.kind, m.user_tags, m.alt_text) for m in req.media],
+        PostOptions(
+            collaborators=req.collaborators,
+            has_cover=req.cover_url is not None,
+            thumb_offset_ms=req.thumb_offset_ms,
+            audio_name=req.audio_name,
+            trial_strategy=req.trial_strategy,
+        ),
+    )
+    if problems:
+        raise MetaValidationError("; ".join(problems))
 
 
 def count_hashtags(caption: str) -> int:
@@ -225,6 +246,7 @@ class Publisher:
                         params["image_url"] = item.url
                     else:
                         params.update(media_type="VIDEO", video_url=item.url)
+                    params |= item_params(req.format, item.kind, item.user_tags, item.alt_text)
                     children.append(
                         await self._client.create_container(req.ig_user_id, req.token, params)
                     )
@@ -241,6 +263,8 @@ class Publisher:
                 "caption": req.caption,
                 **ai,
             }
+            if req.collaborators:
+                parent["collaborators"] = list(req.collaborators)
             container = await self._client.create_container(req.ig_user_id, req.token, parent)
         else:
             container = await self._client.create_container(
@@ -254,18 +278,32 @@ class Publisher:
     def _single_params(req: PublishRequest) -> dict[str, Any]:
         item = req.media[0]
         url_key = "image_url" if item.kind is MediaKind.IMAGE else "video_url"
+        extra = item_params(req.format, item.kind, item.user_tags, item.alt_text)
+        collab = {"collaborators": list(req.collaborators)} if req.collaborators else {}
         if req.format is PostFormat.PHOTO:
-            return {"image_url": item.url, "caption": req.caption}
+            return {"image_url": item.url, "caption": req.caption, **extra, **collab}
         if req.format is PostFormat.REEL:
-            return {
+            params: dict[str, Any] = {
                 "media_type": "REELS",
                 "video_url": item.url,
                 "caption": req.caption,
                 "share_to_feed": req.share_to_feed,
+                **extra,
+                **collab,
             }
+            # Con entrambi Meta usa cover_url: si manda solo quello.
+            if req.cover_url:
+                params["cover_url"] = req.cover_url
+            elif req.thumb_offset_ms is not None:
+                params["thumb_offset"] = req.thumb_offset_ms
+            if req.audio_name:
+                params["audio_name"] = req.audio_name
+            if req.trial_strategy:
+                params["trial_params"] = {"graduation_strategy": req.trial_strategy}
+            return params
         if req.format is PostFormat.STORY:
-            # Le storie non supportano la didascalia.
-            return {"media_type": "STORIES", url_key: item.url}
+            # Le storie non supportano didascalia né collaboratori.
+            return {"media_type": "STORIES", url_key: item.url, **extra}
         raise MetaValidationError(f"Formato non gestito: {req.format.value}")
 
     async def _wait_finished(

@@ -9,6 +9,8 @@ posts:
     caption: "Il nuovo singolo esce venerdì 🔥 #rap #newmusic"
     media: [https://esempio.invalid/teaser.mp4]
     share_to_feed: true
+    collaborators: [michele]        # post in collaborazione (max 3; non per le storie)
+    first_comment: "#rapitaliano #nuovamusica"   # pubblicato subito dopo il reel
 
   - account: [gruppo, "@michele"]   # stesso contenuto su più profili
     format: carousel
@@ -18,6 +20,11 @@ posts:
       - https://esempio.invalid/1.jpg
       - https://esempio.invalid/2.jpg
       - https://esempio.invalid/3.jpg
+    tags:                           # persone taggate, una lista per ogni media
+      - [{username: michele, x: 0.4, y: 0.6}]   # x/y: punto nella foto, da 0 a 1
+      - ["@luca"]                   # senza x/y: tag al centro della foto
+      - []
+    comments_disabled: true
 
   - account: michele
     format: story                   # le storie non hanno didascalia

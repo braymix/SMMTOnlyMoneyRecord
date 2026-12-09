@@ -20,7 +20,15 @@
     <dt>Token</dt><dd>…{{ a.token_last4 }} · scade {{ a.token_expires_at|local("%d/%m/%Y") }} ({{ a.token_expires_at|relative }})</dd>
     <dt>In coda</dt><dd>{{ queued.get(a.id, 0) }} post</dd>
     <dt>Verificato</dt><dd>{{ a.last_checked_at|local }}</dd>
+    <dt>Extra</dt><dd>
+      {% for scope, label in OPTIONAL_SCOPE_LABELS %}
+        <span class="badge {{ 'acc-active' if scope in (a.scopes or []) else 'acc-disabled' }}">{{ label }} {{ "✓" if scope in (a.scopes or []) else "✗" }}</span>
+      {% endfor %}
+    </dd>
   </dl>
+  {% if a.status != AccountStatus.DISABLED and OPTIONAL_SCOPE_LABELS|rejectattr(0, "in", a.scopes or [])|list %}
+    <p class="muted small">Per primo commento, commenti disattivati e statistiche ricollega l'account e accetta tutti i permessi.</p>
+  {% endif %}
   {% if a.status_reason %}<p class="error-text">{{ a.status_reason }}</p>{% endif %}
   <div id="check-{{ a.id }}"></div>
   <div class="actions">
@@ -55,7 +63,7 @@
   <summary>Come funziona il collegamento</summary>
   <ol class="small">
     <li>Su Instagram, accedi con l'account da collegare (per collegarne un altro, esci prima da quello attuale nel browser).</li>
-    <li>Conferma i permessi richiesti: profilo e pubblicazione dei contenuti.</li>
+    <li>Conferma i permessi richiesti: profilo e pubblicazione dei contenuti (obbligatori); commenti e statistiche (facoltativi, servono per primo commento e statistiche).</li>
     <li>Il token dura 60 giorni e si rinnova da solo; se scade, l'app ti avvisa.</li>
   </ol>
   <p class="small muted">URL di reindirizzamento da registrare nell'app Meta: <code>{{ redirect_uri }}</code></p>

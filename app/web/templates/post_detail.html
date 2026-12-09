@@ -28,13 +28,37 @@
     {% if post.is_ai_generated %}<dt>Etichetta</dt><dd>Generato con IA</dd>{% endif %}
     {% if post.format == PostFormat.REEL %}<dt>Nel feed</dt><dd>{{ "sì" if post.share_to_feed else "no" }}</dd>{% endif %}
     {% if post.dry_run %}<dt>Modalità</dt><dd>Prova (non pubblica davvero)</dd>{% endif %}
+    {% if post.collaborators %}<dt>Collaboratori</dt><dd>{% for c in post.collaborators %}@{{ c }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+    {% for link in post.media_links if link.user_tags %}
+      <dt>Tag{% if post.media_links|length > 1 %} (elem. {{ link.position + 1 }}){% endif %}</dt>
+      <dd>{% for t in link.user_tags %}@{{ t.username }}{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+    {% endfor %}
+    {% for link in post.media_links if link.alt_text %}
+      <dt>Testo alt.{% if post.media_links|length > 1 %} (elem. {{ link.position + 1 }}){% endif %}</dt><dd>{{ link.alt_text }}</dd>
+    {% endfor %}
+    {% if post.first_comment %}<dt>Primo commento</dt><dd class="pre">{{ post.first_comment }}</dd>{% endif %}
+    {% if post.comments_disabled %}<dt>Commenti</dt><dd>disattivati</dd>{% endif %}
+    {% if post.cover %}<dt>Copertina</dt><dd><img class="cover-thumb" src="/uploads/{{ post.cover.id }}/file" alt="Copertina"></dd>
+    {% elif post.thumb_offset_ms is not none %}<dt>Copertina</dt><dd>fotogramma a {{ (post.thumb_offset_ms / 1000)|round(1) }} s</dd>{% endif %}
+    {% if post.audio_name %}<dt>Audio</dt><dd>{{ post.audio_name }}</dd>{% endif %}
+    {% if post.trial_strategy %}<dt>Reel di prova</dt><dd>{{ "condivisione automatica se va bene" if post.trial_strategy == "SS_PERFORMANCE" else "lo condividi tu dall'app" }}</dd>{% endif %}
   </dl>
+  {% if post.status == PostStatus.PUBLISHED and (post.followup_pending or post.followup_error) %}
+    <p class="{{ 'warn-text' if post.followup_pending else 'error-text' }} small">
+      {% if post.followup_pending %}Primo commento / impostazione commenti in corso…{% endif %}
+      {% if post.followup_error %}{{ post.followup_error }}{% endif %}
+    </p>
+  {% endif %}
   {% if siblings %}
     <p class="small muted">Stesso contenuto anche su:
       {% for s in siblings %}<a href="/posts/{{ s.id }}">{{ s.account.name }}</a> ({{ STATUS_LABELS[s.status]|lower }}){% if not loop.last %}, {% endif %}{% endfor %}
     </p>
   {% endif %}
 </section>
+
+{% if post.status == PostStatus.PUBLISHED and post.ig_media_id and not post.dry_run %}
+{% include "partials/insights.html" %}
+{% endif %}
 
 {% if attempts %}
 <section class="card">

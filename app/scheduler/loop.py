@@ -3,7 +3,8 @@
 Ogni `SCHEDULER_INTERVAL_S` (o subito, se svegliato da "Pubblica ora"):
   1. heartbeat in `scheduler_state` (dashboard e /health);
   2. post scaduti (o con lock scaduto) -> PublishRunner, uno alla volta;
-  3. ogni 6 ore rinnovo dei token, ogni giorno pulizia dei media.
+  3. azioni dopo la pubblicazione (primo commento...) e aggiornamento delle statistiche;
+  4. ogni 6 ore rinnovo dei token, ogni giorno pulizia dei media.
 Lo stop aspetta che il passo in corso finisca.
 """
 
@@ -48,6 +49,7 @@ class Scheduler:
         *,
         refresh_tokens: Callable[[], Awaitable[object]] | None = None,
         purge_media: Callable[[], Awaitable[object]] | None = None,
+        engagement: Callable[[], Awaitable[object]] | None = None,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._db = db
@@ -55,6 +57,7 @@ class Scheduler:
         self._s = settings
         self._refresh_tokens = refresh_tokens
         self._purge_media = purge_media
+        self._engagement = engagement
         self._clock = clock
         self.instance_id = str(uuid.uuid4())
         self._wake = asyncio.Event()
@@ -116,6 +119,11 @@ class Scheduler:
                 report.skipped += 1
             else:
                 report.results.append(result)
+        if self._engagement and not self._stopping.is_set():
+            try:
+                await self._engagement()
+            except Exception:
+                log.exception("engagement_job_failed")
         await self._periodic_jobs(report)
         await self._heartbeat(now, int((time.monotonic() - started) * 1000))
         return report
