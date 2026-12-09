@@ -602,7 +602,7 @@ rollback da solo) → verifica di `https://APP_HOST/health` con 10 tentativi.
 |---|---|---|
 | D1 | **Instagram Login** | §2 |
 | D2 | Tutti gli account sono **aziendali (Business)** | Nessuna conversione necessaria; le **storie** sono abilitate per tutti gli account |
-| D3 | **Sottodominio DuckDNS** (es. `igautopost.duckdns.org`) | `APP_HOST` resta configurabile; il passaggio a un dominio comprato è documentato |
+| D3 | **Sottodominio sslip.io del server** (`igautopost.185-91-127-214.sslip.io`) | Come le altre app di kingwin; inizialmente DuckDNS, cambiato al deploy su tua indicazione. `APP_HOST` resta configurabile |
 | D4 | Resolver **`le`** (scelto da me) | È quello definito dalla piattaforma; `letsencrypt` non esiste e il certificato non verrebbe emesso. DEPLOY.md lo ricontrolla sul server |
 | D5 | **Hook generico in `backup.sh`** (scelto da me) | Superata: sul server l'hook esiste già (vedi «Scelte prese in Fase 5») |
 | D6 | Progetto **alla radice del repo**, deploy automatico su **`main`** (scelto da me) | Hai scritto "master": nel repo il branch principale è `main` |
@@ -626,7 +626,7 @@ Io preparo la patch (`deploy/platform/backup-hook.patch`) e lo script hook. Li a
 
 ## 14. Rischi noti (già ora)
 
-- **DuckDNS**: è un servizio gratuito. Se ha un disservizio DNS, l'interfaccia e il fetch dei
+- **sslip.io** (prima DuckDNS): è un servizio gratuito. Se ha un disservizio DNS, l'interfaccia e il fetch dei
   media da parte di Meta non funzionano finché non torna. Per la produzione stabile conviene un
   dominio comprato (bastano pochi euro l'anno e serve solo cambiare `APP_HOST`).
 - **Notifiche push su iPhone**: arrivano solo con la PWA installata sulla Home (iOS 16.4+).

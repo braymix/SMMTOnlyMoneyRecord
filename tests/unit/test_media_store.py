@@ -59,7 +59,7 @@ def test_new_key() -> None:
 
 async def test_local_store_put_url_delete(tmp_path: Path) -> None:
     store = LocalMediaStore(
-        tmp_path / "media", "https://igautopost.duckdns.org", UrlSigner("k" * 32)
+        tmp_path / "media", "https://igautopost.185-91-127-214.sslip.io", UrlSigner("k" * 32)
     )
     src = tmp_path / "in.jpg"
     src.write_bytes(b"\xff\xd8 jpeg data")
@@ -69,7 +69,7 @@ async def test_local_store_put_url_delete(tmp_path: Path) -> None:
     assert await store.exists(obj.key)
     url = store.public_url(obj.key, ttl_s=3600)
     parts = urlsplit(url)
-    assert parts.netloc == "igautopost.duckdns.org"
+    assert parts.netloc == "igautopost.185-91-127-214.sslip.io"
     assert parts.path == f"/media/{obj.key}"
     q = parse_qs(parts.query)
     assert store.verify(obj.key, q["exp"][0], q["sig"][0])

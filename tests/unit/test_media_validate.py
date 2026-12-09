@@ -298,7 +298,7 @@ def test_video_mime_and_kind() -> None:
 
 # --- URL pubblico ------------------------------------------------------------------------------
 
-URL = "https://igautopost.duckdns.org/media/2026/12/a.jpg?exp=1&sig=x"
+URL = "https://igautopost.185-91-127-214.sslip.io/media/2026/12/a.jpg?exp=1&sig=x"
 
 
 @respx.mock

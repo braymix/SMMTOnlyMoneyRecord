@@ -34,26 +34,28 @@ Variabili usate negli esempi (adattale se cambi qualcosa):
 
 ```bash
 export KW=185.91.127.214                 # kingwin
-export APP_HOST=igautopost.duckdns.org   # sottodominio scelto al passo 1
+export APP_HOST=igautopost.185-91-127-214.sslip.io   # sottodominio scelto al passo 1
 export REPO=braymix/SMMTOnlyMoneyRecord
 ```
 
 ---
 
-## 1. Dominio (DuckDNS)
+## 1. Dominio
 
-1. Vai su <https://www.duckdns.org> ed entra con GitHub o Google.
-2. Crea il sottodominio (es. `igautopost`) e imposta **current ip** a `185.91.127.214`, poi
-   «update ip». L'IP del server è statico: non serve il client di aggiornamento.
-3. Controlla (può volerci qualche minuto):
+Come le altre app di kingwin (`pellewallet`, `matrimonio`), il dominio è un sottodominio
+**sslip.io** legato all'IP del server: `igautopost.185-91-127-214.sslip.io` risolve da solo in
+`185.91.127.214`, senza account né configurazione DNS. Il certificato HTTPS lo prende Traefik.
 
-   ```bash
-   dig +short "$APP_HOST"        # deve stampare 185.91.127.214
-   ```
+```bash
+ssh kingwin 'getent hosts igautopost.185-91-127-214.sslip.io'     # deve stampare 185.91.127.214
+```
 
-Il certificato HTTPS lo prende Traefik da solo al primo avvio dell'app.
+> Alcune reti (VPN, DNS filtrati) deviano i nomi sslip.io: se dal Mac `dig` restituisce un
+> altro IP, controlla dal server come sopra.
 
----
+Per passare in futuro a un dominio vero: record A verso `185.91.127.214`, poi `APP_HOST` nel
+`.env` del server **e** in `gh variable set APP_HOST`, nuovo redirect URI nell'app Meta,
+`docker compose up -d`.
 
 ## 2. App Meta (Instagram API con Instagram Login)
 
@@ -65,7 +67,7 @@ Il certificato HTTPS lo prende Traefik da solo al primo avvio dell'app.
    - in «Configura l'accesso aziendale con Instagram» aggiungi l'URI di reindirizzamento OAuth:
 
      ```
-     https://igautopost.duckdns.org/auth/meta/callback
+     https://igautopost.185-91-127-214.sslip.io/auth/meta/callback
      ```
 
 3. **Ruoli dell'app → Tester di Instagram**: aggiungi i 4 account (gruppo e pagine personali).
@@ -179,7 +181,7 @@ Facoltative, solo se diverse dai valori predefiniti: `gh variable set DEPLOY_USE
 
 ## 7. Primo accesso
 
-1. Apri `https://igautopost.duckdns.org` ed entra con la password scelta al passo 3.
+1. Apri `https://igautopost.185-91-127-214.sslip.io` ed entra con la password scelta al passo 3.
 2. **Account → Collega account**: si apre Instagram. Entra con il profilo da collegare e
    conferma i permessi. Ripeti per ogni profilo: per cambiare profilo, esci prima da
    instagram.com nello stesso browser.
@@ -258,9 +260,9 @@ ssh kingwin 'cd /srv/apps/igautopost && docker compose exec app python -m cli <c
 | Sintomo | Causa probabile | Cosa fare |
 |---|---|---|
 | Il deploy torna indietro da solo | il container non diventa sano in 2 min | `docker compose logs --tail 80`: di solito un secret mancante (in produzione l'app elenca cosa manca e non parte) |
-| Certificato non valido | DNS non ancora propagato o resolver diverso da `le` | `dig +short $APP_HOST`, poi i log di Traefik in `/srv/platform` |
+| Certificato non valido | resolver diverso da `le` o nome non risolto | `ssh kingwin 'getent hosts $APP_HOST'`, poi i log di Traefik in `/srv/platform` |
 | «Instagram non riesce a scaricare il file» | Meta non raggiunge `https://APP_HOST/media/…` | prova `curl -I` su un URL di anteprima; controlla che il dominio risolva da fuori |
-| Tutti i post falliscono con «media non raggiungibile» ma `curl -I` dal Mac funziona | prima di pubblicare l'app controlla l'URL del media chiamando il proprio dominio *dall'interno del server*; alcune reti non permettono questo giro (hairpin) | `ssh kingwin 'cd /srv/apps/igautopost && docker compose exec app python -c "import urllib.request as u; print(u.urlopen(\"https://igautopost.duckdns.org/health\").status)"'`: se fallisce, metti `MEDIA_URL_CHECK=false` nel `.env` e `docker compose up -d` (Instagram scarica comunque da fuori) |
+| Tutti i post falliscono con «media non raggiungibile» ma `curl -I` dal Mac funziona | prima di pubblicare l'app controlla l'URL del media chiamando il proprio dominio *dall'interno del server*; alcune reti non permettono questo giro (hairpin) | `ssh kingwin 'cd /srv/apps/igautopost && docker compose exec app python -c "import urllib.request as u; print(u.urlopen(\"https://igautopost.185-91-127-214.sslip.io/health\").status)"'`: se fallisce, metti `MEDIA_URL_CHECK=false` nel `.env` e `docker compose up -d` (Instagram scarica comunque da fuori) |
 | Account «da ricollegare» | token scaduto o revocato, o password Instagram cambiata | **Account → Ricollega** |
 | Post rimandato «limite raggiunto» | 50 pubblicazioni API nelle ultime 24 h per quell'account | nessuna: riparte da solo appena si libera posto |
 | Notifiche push assenti su iPhone | sito aperto da Safari invece che dall'app installata | installa sulla Home e riattiva da **Altro** |

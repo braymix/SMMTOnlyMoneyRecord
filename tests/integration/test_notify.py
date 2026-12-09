@@ -64,11 +64,11 @@ async def test_telegram() -> None:
         json={"ok": True}
     )
     async with httpx.AsyncClient() as http:
-        ch = TelegramChannel(http, "TOKEN123", "42", "https://igautopost.duckdns.org")
+        ch = TelegramChannel(http, "TOKEN123", "42", "https://igautopost.185-91-127-214.sslip.io")
         await ch.send(N)
         body = json.loads(route.calls.last.request.content)
         assert body["chat_id"] == "42"
-        assert "https://igautopost.duckdns.org/posts/1" in body["text"]
+        assert "https://igautopost.185-91-127-214.sslip.io/posts/1" in body["text"]
         route.respond(403)
         with pytest.raises(RuntimeError, match="403"):
             await ch.send(N)

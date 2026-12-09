@@ -133,7 +133,8 @@ class Settings(BaseSettings):
         v = v.strip().rstrip("/")
         if "://" in v:
             raise ValueError(
-                "APP_HOST è solo l'hostname, senza https:// (es. igautopost.duckdns.org)"
+                "APP_HOST è solo l'hostname, senza https:// "
+                "(es. igautopost.185-91-127-214.sslip.io)"
             )
         return v
 

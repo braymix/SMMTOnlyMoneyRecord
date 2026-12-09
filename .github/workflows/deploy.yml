@@ -70,7 +70,7 @@ jobs:
       - name: controlla che APP_HOST sia configurato
         run: |
           if [ -z "${{ vars.APP_HOST }}" ]; then
-            echo "::error::manca la variabile APP_HOST (es. igautopost.duckdns.org):"
+            echo "::error::manca la variabile APP_HOST (es. igautopost.185-91-127-214.sslip.io):"
             echo "::error::Settings -> Secrets and variables -> Actions -> Variables"
             exit 1
           fi

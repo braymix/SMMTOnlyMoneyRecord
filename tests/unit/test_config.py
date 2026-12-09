@@ -21,7 +21,9 @@ def test_dev_defaults_are_permissive() -> None:
 
 def test_prod_rejects_missing_and_placeholder_secrets() -> None:
     with pytest.raises(ValidationError) as err:
-        make(app_env="prod", app_host="igautopost.duckdns.org", session_secret="CAMBIAMI")
+        make(
+            app_env="prod", app_host="igautopost.185-91-127-214.sslip.io", session_secret="CAMBIAMI"
+        )
     msg = str(err.value)
     assert "SESSION_SECRET contiene ancora il valore d'esempio" in msg
     assert "TOKEN_ENCRYPTION_KEY mancante" in msg
@@ -80,7 +82,7 @@ def test_env_example_parses_and_is_rejected_in_prod(monkeypatch: pytest.MonkeyPa
         if key.startswith(("APP_", "META_", "VAPID_", "MEDIA_", "ADMIN_")):
             monkeypatch.delenv(key, raising=False)
     dev = Settings(_env_file=example, app_env="dev")  # type: ignore[call-arg]
-    assert dev.app_host == "igautopost.duckdns.org"
+    assert dev.app_host == "igautopost.185-91-127-214.sslip.io"
     assert dev.meta_api_version == "v27.0"
     assert dev.dry_run is False
     with pytest.raises(ValueError, match="ADMIN_PASSWORD_HASH contiene ancora"):
