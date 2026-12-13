@@ -62,6 +62,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Disponibili anche prima del lifespan (TestClient senza `with`, handler d'errore).
     app.state.settings = settings
     app.state.login_limiter = LoginRateLimiter(settings.login_max_attempts, settings.login_window_s)
+    # Stati OAuth emessi da /accounts/connect: il callback li valida qui, così funziona
+    # anche se il browser di ritorno da Meta non condivide il cookie di sessione (PWA/iOS).
+    app.state.oauth_states = {}
     templating.configure(settings)
 
     session_secret = settings.session_secret.get_secret_value()

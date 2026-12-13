@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import secrets
+from datetime import datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -12,6 +13,7 @@ from sqlalchemy import func, select
 
 from app.db.models import Account, Post
 from app.domain.enums import PostStatus
+from app.domain.timeutil import utcnow
 from app.logs import get_logger
 from app.meta.errors import MetaError
 from app.services.accounts import AccountError
@@ -58,6 +60,13 @@ async def connect(request: Request, sv: ServicesDep) -> Response:
         return RedirectResponse("/accounts", status_code=303)
     state = secrets.token_urlsafe(24)
     request.session[SESSION_OAUTH_STATE] = state
+    # Doppio binario: oltre alla sessione, lo state vive lato server (10 min), così il
+    # callback è valido anche se il browser di ritorno da Meta non manda il cookie.
+    states: dict[str, datetime] = request.app.state.oauth_states
+    cutoff = utcnow() - timedelta(minutes=10)
+    for k in [k for k, t in states.items() if t < cutoff]:
+        del states[k]
+    states[state] = utcnow()
     return RedirectResponse(
         sv.accounts.authorize_url(sv.settings.oauth_redirect_uri, state), status_code=303
     )
@@ -73,7 +82,10 @@ async def oauth_callback(
     error_description: str = "",
 ) -> Response:
     expected = request.session.pop(SESSION_OAUTH_STATE, None)
-    if not expected or not state or not hmac.compare_digest(str(expected), state):
+    states: dict[str, datetime] = request.app.state.oauth_states
+    server_side = states.pop(state, None) if state else None
+    session_ok = bool(expected and state and hmac.compare_digest(str(expected), state))
+    if server_side is None and not session_ok:
         log.warning("oauth_bad_state")
         flash(request, "Collegamento non valido o scaduto: riprova da Account", "error")
         return RedirectResponse("/accounts", status_code=303)

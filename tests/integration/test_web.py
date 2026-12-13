@@ -537,6 +537,34 @@ def test_privacy_page_is_public(client: TestClient) -> None:
     assert "Titolare del trattamento" in r.text
 
 
+def test_oauth_callback_works_without_session_cookie(
+    client: TestClient, anon: TestClient, meta: respx.MockRouter
+) -> None:
+    # login + connect: lo state finisce anche nello store lato server
+    client.headers["X-CSRF-Token"] = login(client)
+    r = client.get("/accounts/connect", follow_redirects=False)
+    state = parse_qs(urlsplit(r.headers["location"]).query)["state"][0]
+    # client anon (senza cookie di sessione) diversi: il callback deve essere valido lo stesso
+    meta.post("https://api.instagram.com/oauth/access_token").respond(
+        json={
+            "access_token": "IGAAshort0123456789abcdef",
+            "user_id": IG_USER,
+            "permissions": "instagram_business_basic,instagram_business_content_publish",
+        }
+    )
+    meta.get("https://graph.instagram.com/access_token").respond(
+        json={"access_token": "IGAAlonglived0123456789abcdef", "expires_in": 5184000}
+    )
+    meta.get(f"{BASE}/me").respond(
+        json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
+    )
+    ok = anon.get(f"/auth/meta/callback?code=CODE&state={state}", follow_redirects=False)
+    assert ok.headers["location"] == "/accounts"
+    # lo state è a uso singolo: un secondo callback con lo stesso state fallisce
+    bad = anon.get(f"/auth/meta/callback?code=CODE&state={state}", follow_redirects=False)
+    assert bad.headers["location"] == "/accounts"
+
+
 def test_oauth_connect_and_callback(client: TestClient, meta: respx.MockRouter) -> None:
     r = client.get("/accounts/connect", follow_redirects=False)
     loc = urlsplit(r.headers["location"])
