@@ -40,6 +40,18 @@ def make_image(
 # --- immagini ------------------------------------------------------------------------
 
 
+@pytest.mark.filterwarnings("ignore::PIL.Image.DecompressionBombWarning")
+def test_prepare_image_rejects_decompression_bomb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Con MAX_IMAGE_PIXELS basso, un'immagine grande in pixel viene rifiutata subito."""
+    monkeypatch.setattr(v.Image, "MAX_IMAGE_PIXELS", 100)
+    # 110 px: sopra MAX (100) ma sotto 2*MAX, così non scatta il raise di PIL in Image.open
+    src = make_image(tmp_path / "big.png", (11, 10), fmt="PNG")
+    with pytest.raises(MediaValidationError, match="troppo grande"):
+        prepare_image(src, tmp_path / "out", PostFormat.PHOTO)
+
+
 def test_conforming_jpeg_passes_untouched(tmp_path: Path) -> None:
     src = make_image(tmp_path / "ok.jpg", (1080, 1350), quality=97)
     before = src.read_bytes()

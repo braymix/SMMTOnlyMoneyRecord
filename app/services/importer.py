@@ -57,6 +57,7 @@ from app.meta.options import (
     tags_from_json,
     tags_need_position,
 )
+from app.net import UnsafeUrlError, ensure_public_https
 from app.services.accounts import find_account
 from app.services.media import MediaService, kind_from_filename
 from app.services.posts import Mode, PostError, PostInput, PostService
@@ -289,7 +290,13 @@ class Importer:
     def _check_media_ref(self, ref: str, base_dir: Path | None) -> str | None:
         parts = urlsplit(ref)
         if parts.scheme in {"http", "https"}:
-            return None if parts.scheme == "https" else f"«{ref}»: serve un URL https"
+            if parts.scheme != "https":
+                return f"«{ref}»: serve un URL https"
+            try:
+                ensure_public_https(ref)
+            except UnsafeUrlError as exc:
+                return str(exc)
+            return None
         if not self._allow_local:
             return f"«{ref}»: dall'interfaccia web si possono importare solo URL https"
         path = (base_dir or Path.cwd()) / ref
@@ -354,13 +361,32 @@ class Importer:
         return asset.id
 
     async def _download(self, url: str, dest: Path) -> None:
+        # Redirect seguiti a mano: ogni salto deve essere https e pubblico (niente SSRF
+        # verso 127.0.0.1, reti private o i metadata cloud via Location).
         size = 0
-        async with self._http.stream("GET", url, follow_redirects=True, timeout=60) as resp:
-            if resp.status_code != 200:
-                raise MediaValidationError([f"download HTTP {resp.status_code}"])
-            with dest.open("wb") as f:
-                async for chunk in resp.aiter_bytes():
-                    size += len(chunk)
-                    if size > MAX_REMOTE_BYTES:
-                        raise MediaValidationError(["file remoto troppo grande"])
-                    f.write(chunk)
+        for _ in range(5):
+            url = self._public(url)
+            async with self._http.stream("GET", url, follow_redirects=False, timeout=60) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise MediaValidationError(["redirect senza intestazione Location"])
+                    url = str(httpx.URL(url).join(location))
+                    continue
+                if resp.status_code != 200:
+                    raise MediaValidationError([f"download HTTP {resp.status_code}"])
+                with dest.open("wb") as f:
+                    async for chunk in resp.aiter_bytes():
+                        size += len(chunk)
+                        if size > MAX_REMOTE_BYTES:
+                            raise MediaValidationError(["file remoto troppo grande"])
+                        f.write(chunk)
+                return
+        raise MediaValidationError(["troppi redirect"])
+
+    @staticmethod
+    def _public(url: str) -> str:
+        try:
+            return ensure_public_https(url)
+        except UnsafeUrlError as exc:
+            raise MediaValidationError([str(exc)]) from None

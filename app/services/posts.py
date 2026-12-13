@@ -45,7 +45,7 @@ from app.meta.options import (
     check_options,
     tags_allow_position,
 )
-from app.meta.publisher import check_structure
+from app.meta.publisher import CAPTION_MAX, HASHTAGS_MAX, check_structure, count_hashtags
 from app.services.events import record_event
 from app.services.media import validate_for_format
 
@@ -215,11 +215,15 @@ class PostService:
             elif cover.size_bytes > COVER_MAX_BYTES:
                 problems.append("La copertina supera 8 MB")
         elif data.caption:
-            try:
-                check_structure(PostFormat.PHOTO, [], data.caption)
-            except MetaValidationError as exc:
-                if "media" not in str(exc):
-                    problems.append(str(exc))
+            # Controllo diretto: check_structure con lista media vuota solleverebbe sempre
+            # per "servono i media", quindi il ramo caption resterebbe morto.
+            if len(data.caption) > CAPTION_MAX:
+                problems.append(
+                    f"Didascalia troppo lunga: {len(data.caption)} caratteri (max {CAPTION_MAX})"
+                )
+            n_tags = count_hashtags(data.caption)
+            if n_tags > HASHTAGS_MAX:
+                problems.append(f"Troppi hashtag: {n_tags} (max {HASHTAGS_MAX})")
         if data.mode is Mode.SCHEDULE:
             if data.scheduled_at is None:
                 problems.append("Indica data e ora di pubblicazione")

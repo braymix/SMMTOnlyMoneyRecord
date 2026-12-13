@@ -151,7 +151,8 @@ def test_login_flow_and_next(anon: TestClient) -> None:
 
 
 @pytest.mark.parametrize(
-    "target", ["https://evil.example/", "//evil.example", "javascript:alert(1)", "evil"]
+    "target",
+    ["https://evil.example/", "//evil.example", "javascript:alert(1)", "evil", "/\\evil.example"],
 )
 def test_open_redirect_blocked(anon: TestClient, target: str) -> None:
     r = anon.post(
@@ -740,6 +741,9 @@ def test_push_subscribe_test_unsubscribe(client: TestClient) -> None:
         client.post("/push/subscribe", json={**sub, "endpoint": "http://insecure/x"}).status_code
         == 422
     )
+    # endpoint verso IP non pubblici (metadata cloud / rete interna): niente SSRF
+    for bad in ("https://169.254.169.254/push/x", "https://127.0.0.1:8080/push/x"):
+        assert client.post("/push/subscribe", json={**sub, "endpoint": bad}).status_code == 422
 
     async def count() -> int:
         async with sv(client).db.session() as s:

@@ -11,6 +11,27 @@ from app.services.posts import Mode, PostError, PostInput
 from tests.integration.conftest import Clock, add_account, add_image, add_video
 
 
+async def test_caption_limits_rejected_at_create(
+    services: Services, tmp_path: Path, clock: Clock
+) -> None:
+    """Didascalia >2200 caratteri o >30 hashtag: errore subito, non a publish-time."""
+    acc = await add_account(services)
+    img = await add_image(services, tmp_path)
+    when = clock.now + timedelta(days=1)
+    base = {
+        "account_ids": [acc.id],
+        "format": PostFormat.PHOTO,
+        "media_ids": [img.id],
+        "scheduled_at": when,
+    }
+    with pytest.raises(PostError, match="troppo lunga"):
+        await services.posts.create(PostInput(**base, caption="x" * 2201))  # type: ignore[arg-type]
+    with pytest.raises(PostError, match="Troppi hashtag"):
+        await services.posts.create(
+            PostInput(**base, caption=" ".join(["#tag"] * 31))  # type: ignore[arg-type]
+        )
+
+
 async def test_create_multi_account_batch(services: Services, tmp_path: Path, clock: Clock) -> None:
     a1 = await add_account(services)
     a2 = await add_account(services, ig_user_id="2", name="Pagina", username="pagina")

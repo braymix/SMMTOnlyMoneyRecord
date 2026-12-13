@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import traceback
 from collections.abc import Mapping, MutableMapping
 from typing import Any
 
@@ -115,6 +116,13 @@ class _StdlibRedactFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = redact_text(record.getMessage())
         record.args = None
+        # Anche il traceback (exc_text) passa per redact_text: un'eccezione che contiene
+        # un URL con query o un token non deve finire in chiaro nei log.
+        if record.exc_info:
+            if record.exc_text:
+                record.exc_text = redact_text(record.exc_text)
+            else:
+                record.exc_text = redact_text("".join(traceback.format_exception(*record.exc_info)))
         return True
 
 

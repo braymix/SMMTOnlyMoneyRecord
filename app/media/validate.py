@@ -45,6 +45,10 @@ JPEG_QUALITY_STEPS = (95, 93, 90, 88, 85)
 IMAGE_MIME = "image/jpeg"
 VIDEO_MIMES = {".mp4": "video/mp4", ".mov": "video/quicktime"}
 
+# Decompression bomb: il default di PIL (~179 MP) può decomprimere oltre 1 GB di RAM contro
+# il limite del container (768 MB). 60 MP è un margine ampio sopra i 1440 px di Meta.
+Image.MAX_IMAGE_PIXELS = 60_000_000
+
 
 class MediaValidationError(ValueError):
     def __init__(self, problems: list[str]) -> None:
@@ -177,10 +181,15 @@ def _to_srgb(img: Image.Image) -> Image.Image:
 
 def prepare_image(src: Path, out_dir: Path, fmt: PostFormat) -> PreparedImage:
     limits = image_limits(fmt)
+    max_px = Image.MAX_IMAGE_PIXELS
     try:
         img: Image.Image = Image.open(src)
+        if max_px is not None and img.width * img.height > max_px:
+            raise MediaValidationError(
+                [f"Immagine troppo grande: {img.width}x{img.height} px (max {max_px} px)"]
+            )
         img.load()
-    except (UnidentifiedImageError, OSError) as exc:
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
         raise MediaValidationError(
             ["File immagine non leggibile o formato non supportato"]
         ) from exc

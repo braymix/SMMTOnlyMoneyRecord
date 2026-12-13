@@ -70,3 +70,17 @@ def test_stdlib_logging_is_redacted(capsys: pytest.CaptureFixture[str]) -> None:
     out = capsys.readouterr().out
     assert "SEGRETO123" not in out
     structlog.reset_defaults()
+
+
+def test_stdlib_traceback_is_redacted(capsys: pytest.CaptureFixture[str]) -> None:
+    """Anche exc_text passa per redact_text: niente token nei traceback."""
+    configure_logging("INFO", json=True)
+    try:
+        raise ValueError(f"boom con token {TOKEN}")
+    except ValueError:
+        logging.getLogger("test.exc").exception("operazione fallita")
+    out = capsys.readouterr().out
+    assert TOKEN not in out
+    assert "operazione fallita" in out
+    assert "ValueError" in out
+    structlog.reset_defaults()

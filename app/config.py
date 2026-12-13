@@ -126,6 +126,8 @@ class Settings(BaseSettings):
     # Tetto delle voci per-IP in memoria nel rate limiter del login: impedisce che un
     # client con X-Forwarded-For falsi faccia crescere la mappa all'infinito.
     login_limiter_max_keys: int = Field(default=10_000, ge=100)
+    # Tetto globale dei login falliti in un'ora (tutti gli IP insieme).
+    login_global_max_attempts: int = Field(default=20, ge=1)
     # Upload contemporanei: limita la pressione su disco durante la copia dei file.
     max_concurrent_uploads: int = Field(default=2, ge=1)
 

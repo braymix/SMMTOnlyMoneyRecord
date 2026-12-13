@@ -117,11 +117,17 @@ class LocalMediaStore:
         key = new_key(ext)
         dest = self.path_for(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        # hash + copia in thread: con file fino a 300 MB l'event loop resta libero
+        digest, size = await asyncio.to_thread(self._store_copy, src, dest)
+        return StoredObject(key=key, size_bytes=size, sha256=digest)
+
+    def _store_copy(self, src: Path, dest: Path) -> tuple[str, int]:
         digest = file_sha256(src)
         tmp = dest.with_suffix(dest.suffix + ".part")
-        shutil.copyfile(src, tmp)
+        with src.open("rb") as f_in, tmp.open("wb") as f_out:
+            shutil.copyfileobj(f_in, f_out, length=1024 * 1024)
         tmp.replace(dest)
-        return StoredObject(key=key, size_bytes=dest.stat().st_size, sha256=digest)
+        return digest, dest.stat().st_size
 
     async def get_file(self, key: str, dest_dir: Path) -> Path:
         src = self.path_for(key)

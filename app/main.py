@@ -66,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.login_limiter = LoginRateLimiter(
         settings.login_max_attempts,
         settings.login_window_s,
+        global_max=settings.login_global_max_attempts,
         max_keys=settings.login_limiter_max_keys,
     )
     app.state.upload_semaphore = asyncio.Semaphore(settings.max_concurrent_uploads)

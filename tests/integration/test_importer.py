@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 from datetime import timedelta
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from PIL import Image
 
 from app.domain.enums import PostFormat, PostStatus
 from app.domain.timeutil import utc_to_local, utcnow
+from app.media.validate import MediaValidationError
 from app.services.container import Services
 from app.services.importer import Importer, ImportFormatError, parse_records
 from tests.integration.conftest import add_account
@@ -106,6 +108,39 @@ async def test_web_import_only_https(
     plan.rows = plan.rows[2:]
     result = await importer(services, local=False).apply(plan)
     assert len(result.created_post_ids) == 1
+
+
+async def test_web_import_rejects_private_ip_urls(services: Services, tmp_path: Path) -> None:
+    """URL https verso IP non pubblici (metadata cloud, rete interna): riga in errore."""
+    await add_account(services, name="Gruppo", username="gruppo")
+    content = f"""posts:
+  - {{account: gruppo, format: photo, at: "{future_local()}", media: ["https://169.254.169.254/latest/x.jpg"]}}
+  - {{account: gruppo, format: photo, at: "{future_local()}", media: ["https://10.0.0.9/x.jpg"]}}
+"""
+    plan = await importer(services, local=False).plan(content, "yml")
+    assert "non pubblico" in plan.rows[0].errors[0]
+    assert "non pubblico" in plan.rows[1].errors[0]
+    assert not plan.ok
+
+
+async def test_download_blocks_redirect_to_private_ip(
+    services: Services, tmp_path: Path, meta: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un redirect verso un IP privato non viene followed: niente SSRF via Location."""
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host: str, port: int, **kw: object) -> list[tuple]:
+        if host == "cdn.example":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+        return real_getaddrinfo(host, port, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    meta.get("https://cdn.example/foto.jpg").respond(
+        302, headers={"location": "https://10.0.0.9/x.jpg"}
+    )
+    imp = importer(services, local=False)
+    with pytest.raises(MediaValidationError, match="non pubblico"):
+        await imp._download("https://cdn.example/foto.jpg", tmp_path / "out.jpg")
 
 
 async def test_apply_is_all_or_nothing(

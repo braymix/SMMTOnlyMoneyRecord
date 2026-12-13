@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ipaddress
+import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -9,6 +11,28 @@ from cryptography.fernet import Fernet
 from app.config import Settings
 from app.db import migrate
 from app.db.session import Database
+
+
+@pytest.fixture(autouse=True)
+def _public_dns_for_hostnames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nei test gli hostname finti (cdn.example, push.example…) risolvono a un IP pubblico.
+
+    Gli IP literal e 'localhost' passano al resolver reale, così i test anti-SSRF
+    (app.net.ensure_public_https) vedono gli indirizzi privati/loopback veri.
+    """
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host: str, *args: object, **kw: object) -> list[tuple]:
+        try:
+            ipaddress.ip_address(host)
+            return real_getaddrinfo(host, *args, **kw)  # type: ignore[arg-type]
+        except ValueError:
+            pass
+        if host == "localhost":
+            return real_getaddrinfo(host, *args, **kw)  # type: ignore[arg-type]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
 
 @pytest.fixture

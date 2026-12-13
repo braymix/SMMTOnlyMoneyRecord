@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 
 from app.db.models import PushSubscription
+from app.net import UnsafeUrlError, ensure_public_https
 from app.services.notify import Notification
 from app.web.deps import PROTECTED, ServicesDep
 from app.web.templating import ASSET_VERSION, STATIC_DIR, render
@@ -122,6 +123,11 @@ async def subscribe(request: Request, sv: ServicesDep, body: PushSubscriptionIn)
         raise HTTPException(409, "Notifiche push non configurate")
     if not body.endpoint.startswith("https://"):
         raise HTTPException(422, "endpoint non valido")
+    try:
+        # Niente SSRF: l'endpoint push deve puntare a un host pubblico (mai IP privati).
+        ensure_public_https(body.endpoint)
+    except UnsafeUrlError:
+        raise HTTPException(422, "endpoint non valido") from None
     ua = request.headers.get("user-agent", "")[:300]
     async with sv.db.session() as s:
         existing = (

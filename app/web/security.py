@@ -101,6 +101,9 @@ def safe_next(url: str | None) -> str:
     """Solo percorsi interni (evita open redirect dopo il login)."""
     if not url:
         return "/"
+    # I browser trattano "\" come "/": normalizza prima dei controlli, altrimenti
+    # "/\evil.com" verrebbe letto come "//evil.com" dal browser (open redirect).
+    url = url.replace("\\", "/")
     parts = urlsplit(url)
     if parts.scheme or parts.netloc or not url.startswith("/") or url.startswith("//"):
         return "/"
