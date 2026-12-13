@@ -5,7 +5,8 @@ Politica (decisione D8, massima qualità):
   - PNG / HEIC / WebP / MPO, o JPEG non conformi (profilo colore non sRGB, rotazione EXIF,
     più largo di 1440 px, oltre 8 MB) vengono convertiti UNA volta: JPEG qualità 95, chroma
     4:4:4, conversione in sRGB, rotazione applicata, ridimensionamento Lanczos a 1440 px;
-  - proporzioni fuori range -> rifiuto con indicazione del crop (mai ritagli automatici);
+  - proporzioni fuori range -> rifiuto con indicazione del crop; il ritaglio è solo
+    manuale (pulsante nel form), mai automatico;
   - i video non vengono MAI ricodificati: se non sono conformi, rifiuto con le impostazioni
     di export consigliate.
 
@@ -93,6 +94,49 @@ def check_ratio(width: int, height: int, limits: ImageLimits | VideoLimits) -> s
             f"ritaglia a {target_w}×{height}"
         )
     return None
+
+
+def target_ratio_for(width: int, height: int, limits: ImageLimits) -> float | None:
+    """Se le proporzioni sono fuori range, il rapporto a cui ritagliare (il più vicino)."""
+    lo, hi = limits.min_ratio, limits.max_ratio
+    if lo is None or hi is None or height == 0:
+        return None
+    ratio = width / height
+    tolerance = 0.005
+    if ratio < lo - tolerance:
+        return lo
+    if ratio > hi + tolerance:
+        return hi
+    return None
+
+
+def crop_image(src: Path, out_dir: Path, fmt: PostFormat, target_ratio: float) -> PreparedImage:
+    """Ritaglio centrale a `target_ratio`, poi la stessa pipeline di `prepare_image`.
+
+    Il ritaglio è sempre manuale (l'utente lo chiede dal form): qui si applica al centro.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with Image.open(src) as img:
+        img2 = ImageOps.exif_transpose(img)
+        w, h = img2.size
+        cur = w / h if h else target_ratio
+        if abs(cur - target_ratio) <= 0.005:
+            cropped_path = src
+        else:
+            if cur > target_ratio:  # troppo larga: si restringe la larghezza
+                new_w = max(1, round(h * target_ratio))
+                left = (w - new_w) // 2
+                box = (left, 0, left + new_w, h)
+            else:  # troppo alta: si restringe l'altezza
+                new_h = max(1, round(w / target_ratio))
+                top = (h - new_h) // 2
+                box = (0, top, w, top + new_h)
+            cropped_path = out_dir / "cropped.jpg"
+            img2.crop(box).save(cropped_path, "JPEG", quality=95)
+    # STORY non ha vincoli di proporzioni: prepare_image converte senza rifiutarla.
+    prep = prepare_image(cropped_path, out_dir, PostFormat.STORY)
+    prep.notes.append(f"ritagliata a {_ratio_text(target_ratio)} da {w}×{h}")
+    return prep
 
 
 def _is_srgb(img: Image.Image) -> bool:

@@ -19,7 +19,9 @@ from app.media.validate import (
     check_kind_for_format,
     check_public_url,
     check_video,
+    crop_image,
     prepare_image,
+    target_ratio_for,
 )
 
 
@@ -332,3 +334,29 @@ async def test_public_url_network_error() -> None:
     async with httpx.AsyncClient() as http:
         with pytest.raises(MediaValidationError, match="ConnectError"):
             await check_public_url(http, URL, MediaKind.VIDEO)
+
+
+# --- ritaglio proporzioni ------------------------------------------------------------
+
+
+def test_target_ratio_for() -> None:
+    from app.media.limits import image_limits
+
+    lim = image_limits(PostFormat.PHOTO)
+    assert target_ratio_for(1000, 2000, lim) == lim.min_ratio  # troppo alta -> 4:5
+    assert target_ratio_for(2400, 1000, lim) == lim.max_ratio  # troppo larga -> 1.91:1
+    assert target_ratio_for(1080, 1350, lim) is None  # già a posto
+
+
+def test_crop_image_tall_to_45(tmp_path: Path) -> None:
+    src = make_image(tmp_path / "tall.jpg", (1000, 2000), quality=95)
+    prep = crop_image(src, tmp_path / "out", PostFormat.PHOTO, 4 / 5)
+    assert (prep.width, prep.height) == (1000, 1250)
+    assert any("ritagliata a 4:5" in n for n in prep.notes)
+
+
+def test_crop_image_wide_to_191(tmp_path: Path) -> None:
+    src = make_image(tmp_path / "wide.jpg", (2400, 1000), quality=95)
+    prep = crop_image(src, tmp_path / "out", PostFormat.PHOTO, 1.91)
+    assert abs(prep.width / prep.height - 1.91) < 0.01
+    assert any("ritagliata" in n for n in prep.notes)

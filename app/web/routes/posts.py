@@ -33,7 +33,7 @@ from app.services.container import Services
 from app.services.media import validate_for_format
 from app.services.posts import Mode, PostError, PostInput, load_options
 from app.web.deps import PROTECTED, ServicesDep
-from app.web.security import flash
+from app.web.security import flash, verify_csrf
 from app.web.templating import render
 
 log = get_logger("web.posts")
@@ -628,6 +628,25 @@ async def check_media(sv: ServicesDep, format: str, ids: str = "") -> JSONRespon
                 if asset is not None:
                     out.append(asset_json(sv, asset, fmt))
     return JSONResponse({"items": out})
+
+
+@router.post("/uploads/{asset_id}/crop", dependencies=[Depends(verify_csrf)])
+async def crop_upload(
+    request: Request,
+    sv: ServicesDep,
+    asset_id: int,
+    format: Annotated[str, Form()] = "",
+) -> JSONResponse:
+    """Ritaglia un'immagine al rapporto ammesso dal formato scelto; restituisce la nuova asset."""
+    try:
+        fmt = PostFormat(format)
+    except ValueError:
+        return JSONResponse({"error": "Formato non valido"}, status_code=422)
+    try:
+        asset = await sv.media.crop_image(asset_id, fmt)
+    except MediaValidationError as exc:
+        return JSONResponse({"error": "; ".join(exc.problems)}, status_code=422)
+    return JSONResponse(asset_json(sv, asset, fmt))
 
 
 @router.get("/uploads/{media_id}/file")

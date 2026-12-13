@@ -98,6 +98,16 @@
       (problems || []).forEach((p) => { const s = document.createElement("span"); s.className = "e"; s.textContent = p; box.appendChild(s); });
       (warnings || []).forEach((w) => { const s = document.createElement("span"); s.className = "w"; s.textContent = w; box.appendChild(s); });
       li.classList.toggle("bad", (problems || []).length > 0);
+      const old = $(".crop-btn", li);
+      if (old) old.remove();
+      const ratioProblem = (problems || []).some((p) => p.startsWith("Proporzioni"));
+      if (ratioProblem && li.dataset.kind === "image") {
+        const b = document.createElement("button");
+        b.type = "button"; b.className = "icon-btn crop-btn"; b.dataset.crop = "";
+        b.textContent = "✂"; b.title = "Ritaglia al formato ammesso"; b.setAttribute("aria-label", "Ritaglia al formato ammesso");
+        const actions = $(".media-actions", li);
+        if (actions) actions.prepend(b);
+      }
     }
 
     function addItem(m) {
@@ -288,6 +298,25 @@
       if (mv) {
         if (mv.dataset.move === "-1" && li.previousElementSibling) list.insertBefore(li, li.previousElementSibling);
         if (mv.dataset.move === "1" && li.nextElementSibling) list.insertBefore(li.nextElementSibling, li);
+        return;
+      }
+      const cr = e.target.closest("[data-crop]");
+      if (cr) {
+        const data = new FormData();
+        data.append("format", currentFormat());
+        cr.disabled = true;
+        fetch(`/uploads/${li.dataset.id}/crop`, { method: "POST", body: data, headers: { "X-CSRF-Token": csrf(), Accept: "application/json" } })
+          .then(async (r) => {
+            const body = await r.json().catch(() => ({}));
+            if (!r.ok) { setMessages(li, [body.error || `Ritaglio non riuscito (${r.status})`], []); return; }
+            li.dataset.id = body.id; li.dataset.url = body.url;
+            $('input[name="media_ids"]', li).value = body.id;
+            const prev = $("img,video", li); if (prev) prev.src = body.url + "?t=" + Date.now();
+            const dims = $(".muted.small", li); if (dims) dims.textContent = `${body.width || "?"}×${body.height || "?"}`;
+            setMessages(li, body.problems, body.warnings);
+          })
+          .catch(() => setMessages(li, ["Connessione interrotta"], []))
+          .finally(() => { cr.disabled = false; });
       }
     });
 

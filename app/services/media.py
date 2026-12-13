@@ -35,8 +35,10 @@ from app.media.validate import (
     check_public_url,
     check_ratio,
     check_video,
+    crop_image,
     prepare_image,
     probe_video,
+    target_ratio_for,
     video_mime,
 )
 
@@ -164,6 +166,47 @@ class MediaService:
             await s.commit()
         log.info("media_ingested", media_id=asset.id, kind=asset.kind.value, size=asset.size_bytes)
         return asset
+
+    # --- ritaglio proporzioni ---------------------------------------------------------------
+
+    async def crop_image(self, asset_id: int, fmt: PostFormat) -> MediaAsset:
+        """Ritaglia (al centro) un'immagine al rapporto ammesso dal formato; nuova asset."""
+        async with self._db.session() as s:
+            asset = await s.get(MediaAsset, asset_id)
+        if asset is None or asset.deleted_at is not None:
+            raise MediaValidationError(["Media non trovato"])
+        if asset.kind is not MediaKind.IMAGE:
+            raise MediaValidationError(["Si può ritagliare solo un'immagine (i video no)"])
+        limits = image_limits(fmt)
+        target = target_ratio_for(asset.width or 0, asset.height or 0, limits)
+        if target is None:
+            raise MediaValidationError(
+                ["Le proporzioni sono già entro i limiti per questo formato"]
+            )
+        work = Path(tempfile.mkdtemp(dir=self._tmp))
+        try:
+            src = await self.store.get_file(asset.storage_key, work)
+            prep = await asyncio.to_thread(crop_image, src, work, fmt, target)
+            stored = await self.store.put_file(prep.path, ext=".jpg", mime=prep.mime)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        cropped = MediaAsset(
+            kind=MediaKind.IMAGE,
+            store=self.store.name,
+            storage_key=stored.key,
+            original_filename=asset.original_filename,
+            mime=prep.mime,
+            size_bytes=stored.size_bytes,
+            width=prep.width,
+            height=prep.height,
+            sha256=stored.sha256,
+            validation={
+                "converted": True,
+                "notes": prep.notes,
+                "cropped_from": asset.id,
+            },
+        )
+        return await self._save(cropped)
 
     # --- validazione per formato ----------------------------------------------------------
 

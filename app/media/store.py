@@ -9,6 +9,7 @@ Meta riceve solo URL pubblici; il browser non chiama mai Meta.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import shutil
@@ -40,6 +41,7 @@ class MediaStore(Protocol):
     name: str
 
     async def put_file(self, src: Path, *, ext: str, mime: str) -> StoredObject: ...
+    async def get_file(self, key: str, dest_dir: Path) -> Path: ...
     def public_url(self, key: str, ttl_s: int) -> str: ...
     async def delete(self, key: str) -> None: ...
     async def exists(self, key: str) -> bool: ...
@@ -121,6 +123,18 @@ class LocalMediaStore:
         tmp.replace(dest)
         return StoredObject(key=key, size_bytes=dest.stat().st_size, sha256=digest)
 
+    async def get_file(self, key: str, dest_dir: Path) -> Path:
+        src = self.path_for(key)
+        if not src.is_file():
+            raise MediaStoreError("oggetto mancante")
+        return await asyncio.to_thread(self._copy_to, src, dest_dir)
+
+    def _copy_to(self, src: Path, dest_dir: Path) -> Path:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / ("src" + src.suffix)
+        shutil.copyfile(src, dest)
+        return dest
+
     def public_url(self, key: str, ttl_s: int) -> str:
         key = safe_key(key)
         exp, sig = self._signer.sign(key, ttl_s)
@@ -201,6 +215,13 @@ class S3CompatibleMediaStore:
             "get_object", Params={"Bucket": self.bucket, "Key": key}, ExpiresIn=ttl_s
         )
         return url
+
+    async def get_file(self, key: str, dest_dir: Path) -> Path:
+        dest_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 - mkdir idempotente
+        dest = dest_dir / ("src" + Path(key).suffix)
+        async with self._client() as s3:
+            await s3.download_file(self.bucket, key, str(dest))
+        return dest
 
     async def delete(self, key: str) -> None:
         async with self._client() as s3:

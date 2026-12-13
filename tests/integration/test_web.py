@@ -27,7 +27,7 @@ from app.domain.timeutil import utc_to_local, utcnow
 from app.main import create_app
 from app.services.container import Services
 from app.services.posts import Mode, PostInput
-from tests.integration.conftest import FakeNotifier, add_account, add_image
+from tests.integration.conftest import FakeNotifier, add_account, add_image, add_video
 from tests.meta_fakes import BASE, IG_USER
 
 PASSWORD = "una-password-lunga-123"
@@ -898,3 +898,21 @@ def test_accounts_page_shows_optional_permissions(client: TestClient) -> None:
     assert "Commenti ✗" in page
     assert "Statistiche ✗" in page
     assert "ricollega l'account" in page
+
+
+async def test_crop_upload_route(client: TestClient, tmp_path: Path) -> None:
+    s = sv(client)
+    asset = await add_image(s, tmp_path, size=(1000, 2000))  # troppo verticale per il feed
+    r = client.post(f"/uploads/{asset.id}/crop", data={"format": "photo"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["id"] != asset.id
+    assert abs(body["width"] / body["height"] - 4 / 5) < 0.01
+    assert body["problems"] == []
+    # ritaglio di una già conforme: 422
+    r2 = client.post(f"/uploads/{body['id']}/crop", data={"format": "photo"})
+    assert r2.status_code == 422
+    # video: non si ritaglia
+    vid = await add_video(s, tmp_path)
+    r3 = client.post(f"/uploads/{vid.id}/crop", data={"format": "reel"})
+    assert r3.status_code == 422
