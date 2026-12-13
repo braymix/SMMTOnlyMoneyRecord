@@ -5,28 +5,28 @@
   <div class="status-line">
     {{ status_badge(post.status) }}
     {% if post.status == PostStatus.SCHEDULED %}
-      <span>{% if post.next_attempt_at %}nuovo tentativo {{ post.next_attempt_at|relative }}{% else %}{{ post.scheduled_at|relative }}{% endif %}</span>
+      <span>{% if post.next_attempt_at %}{{ t('nuovo tentativo {t}', t=post.next_attempt_at|relative) }}{% else %}{{ post.scheduled_at|relative }}{% endif %}</span>
     {% elif post.status == PostStatus.PUBLISHING %}
-      <span class="spinner" aria-hidden="true"></span><span>Instagram sta elaborando il contenuto…</span>
+      <span class="spinner" aria-hidden="true"></span><span>{{ t('Instagram sta elaborando il contenuto…') }}</span>
     {% elif post.status == PostStatus.PUBLISHED and post.permalink %}
-      <a href="{{ post.permalink }}" target="_blank" rel="noopener noreferrer">Apri su Instagram ↗</a>
+      <a href="{{ post.permalink }}" target="_blank" rel="noopener noreferrer">{{ t('Apri su Instagram') }} ↗</a>
     {% endif %}
-    {% if post.dry_run %}<span class="badge warn">prova</span>{% endif %}
+    {% if post.dry_run %}<span class="badge warn">{{ t('prova') }}</span>{% endif %}
   </div>
   {% if post.last_error_message and post.status in (PostStatus.FAILED, PostStatus.SCHEDULED) %}
-    <p class="error-text">{{ post.last_error_message }}</p>
+    <p class="error-text">{{ t(post.last_error_message) }}</p>
   {% endif %}
-  {% if post.attempts %}<p class="muted small">Tentativi: {{ post.attempts }}</p>{% endif %}
+  {% if post.attempts %}<p class="muted small">{{ t('Tentativi') }}: {{ post.attempts }}</p>{% endif %}
   <div class="actions">
     {% if post.status in (PostStatus.DRAFT, PostStatus.SCHEDULED) %}
-      <form method="post" action="/posts/{{ post.id }}/publish-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit" data-confirm="Pubblicare adesso?">Pubblica ora</button></form>
+      <form method="post" action="/posts/{{ post.id }}/publish-now"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit" data-confirm="{{ t('Pubblicare adesso?') }}">{{ t('Pubblica ora') }}</button></form>
     {% endif %}
     {% if post.status == PostStatus.FAILED %}
-      <form method="post" action="/posts/{{ post.id }}/retry"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">Riprova</button></form>
+      <form method="post" action="/posts/{{ post.id }}/retry"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn primary" type="submit">{{ t('Riprova') }}</button></form>
     {% endif %}
     {% if post.status in (PostStatus.DRAFT, PostStatus.SCHEDULED) %}
-      <a class="btn" href="/posts/{{ post.id }}/edit">Modifica</a>
-      <form method="post" action="/posts/{{ post.id }}/cancel"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn danger" type="submit" data-confirm="Annullare questo post?">Annulla post</button></form>
+      <a class="btn" href="/posts/{{ post.id }}/edit">{{ t('Modifica') }}</a>
+      <form method="post" action="/posts/{{ post.id }}/cancel"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn danger" type="submit" data-confirm="{{ t('Annullare questo post?') }}">{{ t('Annulla post') }}</button></form>
     {% endif %}
   </div>
 </section>

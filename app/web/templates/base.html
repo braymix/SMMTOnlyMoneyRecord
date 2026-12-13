@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="{{ locale }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -20,14 +20,17 @@
 {% if logged_in %}
   <header class="topbar">
     <a class="brand" href="/">Autopost</a>
-    {% if DRY_RUN %}<span class="badge warn" title="DRY_RUN attivo: nessuna pubblicazione reale">Prova</span>{% endif %}
-    <nav class="topnav" aria-label="Sezioni">
-      {% set items = [("/", "Home"), ("/calendar", "Calendario"), ("/posts", "Post"), ("/accounts", "Account"), ("/logs", "Log"), ("/import", "Import"), ("/settings", "Impostazioni")] %}
+    {% if DRY_RUN %}<span class="badge warn" title="{{ t('DRY_RUN attivo: nessuna pubblicazione reale') }}">{{ t('Prova') }}</span>{% endif %}
+    <nav class="topnav" aria-label="{{ t('Sezioni') }}">
+      {% set items = [("/", t('Home')), ("/calendar", t('Calendario')), ("/posts", t('Post')), ("/accounts", t('Account')), ("/logs", t('Log')), ("/import", t('Import')), ("/settings", t('Impostazioni'))] %}
       {% for href, label in items %}
         <a href="{{ href }}" {% if (href == "/" and path == "/") or (href != "/" and path.startswith(href)) %}aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
-    <a class="btn primary small new-post" href="/posts/new">+ Nuovo</a>
+    <span class="lang-switch" aria-label="Language">
+      <a href="/lang/it?next={{ path }}" {% if locale == 'it' %}aria-current="true"{% endif %}>IT</a>·<a href="/lang/en?next={{ path }}" {% if locale == 'en' %}aria-current="true"{% endif %}>EN</a>
+    </span>
+    <a class="btn primary small new-post" href="/posts/new">{{ t('+ Nuovo') }}</a>
   </header>
 {% endif %}
   <main class="container" id="main">
@@ -37,13 +40,15 @@
     {% block content %}{% endblock %}
   </main>
 {% if logged_in %}
-  <nav class="tabbar" aria-label="Navigazione">
-    <a href="/" {% if path == "/" %}aria-current="page"{% endif %}><span class="ico">⌂</span>Home</a>
-    <a href="/calendar" {% if path.startswith("/calendar") %}aria-current="page"{% endif %}><span class="ico">▦</span>Calendario</a>
-    <a href="/posts/new" class="tab-new"><span class="ico">＋</span>Nuovo</a>
-    <a href="/posts" {% if path.startswith("/posts") and path != "/posts/new" %}aria-current="page"{% endif %}><span class="ico">☰</span>Post</a>
-    <a href="/settings" {% if path.startswith(("/settings", "/accounts", "/logs", "/import")) %}aria-current="page"{% endif %}><span class="ico">⋯</span>Altro</a>
+  <nav class="tabbar" aria-label="{{ t('Navigazione') }}">
+    <a href="/" {% if path == "/" %}aria-current="page"{% endif %}><span class="ico">⌂</span>{{ t('Home') }}</a>
+    <a href="/calendar" {% if path.startswith("/calendar") %}aria-current="page"{% endif %}><span class="ico">▦</span>{{ t('Calendario') }}</a>
+    <a href="/posts/new" class="tab-new"><span class="ico">＋</span>{{ t('Nuovo') }}</a>
+    <a href="/posts" {% if path.startswith("/posts") and path != "/posts/new" %}aria-current="page"{% endif %}><span class="ico">☰</span>{{ t('Post') }}</a>
+    <a href="/settings" {% if path.startswith(("/settings", "/accounts", "/logs", "/import")) %}aria-current="page"{% endif %}><span class="ico">⋯</span>{{ t('Altro') }}</a>
   </nav>
+{% else %}
+  <footer class="lang-switch center"><a href="/lang/it?next={{ path }}" {% if locale == 'it' %}aria-current="true"{% endif %}>Italiano</a> · <a href="/lang/en?next={{ path }}" {% if locale == 'en' %}aria-current="true"{% endif %}>English</a></footer>
 {% endif %}
 </body>
 </html>

@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{% if post %}Modifica post{% else %}Nuovo post{% endif %}{% endblock %}
+{% block title %}{% if post %}{{ t('Modifica post') }}{% else %}{{ t('Nuovo post') }}{% endif %}{% endblock %}
 {% block content %}
-<h1>{% if post %}Modifica post{% else %}Nuovo post{% endif %}</h1>
+<h1>{% if post %}{{ t('Modifica post') }}{% else %}{{ t('Nuovo post') }}{% endif %}</h1>
 
 {% if problems %}
 <div class="flash error" role="alert">
-  <strong>Da correggere:</strong>
-  <ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>
+  <strong>{{ t('Da correggere:') }}</strong>
+  <ul>{% for p in problems %}<li>{{ t(p) }}</li>{% endfor %}</ul>
 </div>
 {% endif %}
 
@@ -14,7 +14,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 
   <fieldset class="card">
-    <legend>Account</legend>
+    <legend>{{ t('Account') }}</legend>
     {% if post %}
       <p><strong>{{ post.account.name }}</strong> <span class="muted">@{{ post.account.username }}</span></p>
     {% elif accounts %}
@@ -22,31 +22,31 @@
       {% for a in accounts %}
         <label class="check">
           <input type="checkbox" name="account_ids" value="{{ a.id }}" {% if a.id in form.account_ids or accounts|length == 1 %}checked{% endif %}>
-          <span><strong>{{ a.name }}</strong> <span class="muted">@{{ a.username }}</span>{% if a.status == AccountStatus.NEEDS_REAUTH %} <span class="badge acc-needs_reauth">da ricollegare</span>{% endif %}</span>
+          <span><strong>{{ a.name }}</strong> <span class="muted">@{{ a.username }}</span>{% if a.status == AccountStatus.NEEDS_REAUTH %} <span class="badge acc-needs_reauth">{{ t('da ricollegare') }}</span>{% endif %}</span>
         </label>
       {% endfor %}
       </div>
-      <p class="hint">Scegline più di uno per pubblicare lo stesso contenuto su più profili.</p>
+      <p class="hint">{{ t('Scegline più di uno per pubblicare lo stesso contenuto su più profili.') }}</p>
     {% else %}
-      <p>Nessun account attivo. <a href="/accounts">Collegane uno</a>.</p>
+      <p>{{ t('Nessun account attivo.') }} <a href="/accounts">{{ t('Collegane uno') }}</a>.</p>
     {% endif %}
   </fieldset>
 
   <fieldset class="card">
-    <legend>Formato</legend>
+    <legend>{{ t('Formato') }}</legend>
     <div class="segmented" role="radiogroup">
       {% for f in formats %}
         <label><input type="radio" name="format" value="{{ f.value }}" {% if form.format == f.value %}checked{% endif %}><span>{{ FORMAT_LABELS[f] }}</span></label>
       {% endfor %}
     </div>
-    <p class="hint" data-format-hint="photo">Una foto. Proporzioni da 4:5 (verticale) a 1.91:1 (orizzontale).</p>
-    <p class="hint" data-format-hint="carousel">Da 2 a 10 foto o video, mostrati nell'ordine qui sotto.</p>
-    <p class="hint" data-format-hint="reel">Un video verticale 9:16, da 3 s a 15 min.</p>
-    <p class="hint" data-format-hint="story">Una foto o un video verticale 9:16. Le storie non hanno didascalia.</p>
+    <p class="hint" data-format-hint="photo">{{ t('Una foto. Proporzioni da 4:5 (verticale) a 1.91:1 (orizzontale).') }}</p>
+    <p class="hint" data-format-hint="carousel">{{ t('Da 2 a 10 foto o video, mostrati nell\'ordine qui sotto.') }}</p>
+    <p class="hint" data-format-hint="reel">{{ t('Un video verticale 9:16, da 3 s a 15 min.') }}</p>
+    <p class="hint" data-format-hint="story">{{ t('Una foto o un video verticale 9:16. Le storie non hanno didascalia.') }}</p>
   </fieldset>
 
   <fieldset class="card">
-    <legend>Media</legend>
+    <legend>{{ t('Media') }}</legend>
     <ol id="media-list" class="media-list">
       {% for m, tags_json, alt in media_items %}
       <li class="media-item" data-id="{{ m.id }}" data-kind="{{ m.kind.value }}" data-url="/uploads/{{ m.id }}/file">
@@ -55,88 +55,88 @@
         <input type="hidden" name="alt_texts" value="{{ alt }}">
         {% if m.kind.value == "video" %}<video src="/uploads/{{ m.id }}/file" muted playsinline preload="metadata"></video>{% else %}<img src="/uploads/{{ m.id }}/file" alt="" loading="lazy">{% endif %}
         <span class="media-meta"><span class="media-name">{{ m.original_filename }}</span><span class="muted small">{{ m.width }}×{{ m.height }}{% if m.duration_s %} · {{ m.duration_s|round(1) }} s{% endif %}</span><span class="media-msg"></span></span>
-        <span class="media-actions"><button type="button" class="icon-btn" data-move="-1" aria-label="Sposta su">↑</button><button type="button" class="icon-btn" data-move="1" aria-label="Sposta giù">↓</button><button type="button" class="icon-btn danger" data-remove aria-label="Rimuovi">✕</button></span>
+        <span class="media-actions"><button type="button" class="icon-btn" data-move="-1" aria-label="{{ t('Sposta su') }}">↑</button><button type="button" class="icon-btn" data-move="1" aria-label="{{ t('Sposta giù') }}">↓</button><button type="button" class="icon-btn danger" data-remove aria-label="{{ t('Rimuovi') }}">✕</button></span>
       </li>
       {% endfor %}
     </ol>
     <label class="dropzone" id="dropzone">
       <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,video/mp4,video/quicktime" multiple>
-      <span><strong>Scegli o trascina i file</strong><br><span class="muted small">JPG, PNG, HEIC, MP4, MOV · le foto vengono adattate senza perdere qualità, i video restano originali</span></span>
+      <span><strong>{{ t('Scegli o trascina i file') }}</strong><br><span class="muted small">{{ t('JPG, PNG, HEIC, MP4, MOV · le foto vengono adattate senza perdere qualità, i video restano originali') }}</span></span>
     </label>
     <div id="upload-progress" class="uploads" aria-live="polite"></div>
   </fieldset>
 
   <fieldset class="card" id="caption-box">
-    <legend>Didascalia</legend>
-    <textarea name="caption" id="caption" rows="6" maxlength="2200" placeholder="Scrivi la didascalia… #hashtag @menzioni">{{ form.caption }}</textarea>
+    <legend>{{ t('Didascalia') }}</legend>
+    <textarea name="caption" id="caption" rows="6" maxlength="2200" placeholder="{{ t('Scrivi la didascalia… #hashtag @menzioni') }}">{{ form.caption }}</textarea>
     <p class="counter small"><span id="cap-len">0</span>/2200 · <span id="cap-tags">0</span>/30 hashtag</p>
   </fieldset>
 
   <fieldset class="card">
-    <legend>Quando</legend>
+    <legend>{{ t('Quando') }}</legend>
     <div class="segmented" role="radiogroup">
-      <label><input type="radio" name="mode" value="schedule" {% if form.mode == "schedule" %}checked{% endif %}><span>Programma</span></label>
-      <label><input type="radio" name="mode" value="now" {% if form.mode == "now" %}checked{% endif %}><span>Subito</span></label>
-      <label><input type="radio" name="mode" value="draft" {% if form.mode == "draft" %}checked{% endif %}><span>Bozza</span></label>
+      <label><input type="radio" name="mode" value="schedule" {% if form.mode == "schedule" %}checked{% endif %}><span>{{ t('Programma') }}</span></label>
+      <label><input type="radio" name="mode" value="now" {% if form.mode == "now" %}checked{% endif %}><span>{{ t('Subito') }}</span></label>
+      <label><input type="radio" name="mode" value="draft" {% if form.mode == "draft" %}checked{% endif %}><span>{{ t('Bozza') }}</span></label>
     </div>
     <div class="when" id="when-fields">
-      <label>Giorno <input type="date" name="date" value="{{ form.date }}"></label>
-      <label>Ora <input type="time" name="time" value="{{ form.time }}"></label>
+      <label>{{ t('Giorno') }} <input type="date" name="date" value="{{ form.date }}"></label>
+      <label>{{ t('Ora') }} <input type="time" name="time" value="{{ form.time }}"></label>
     </div>
-    <p class="hint">Ora italiana (Europe/Rome).</p>
+    <p class="hint">{{ t('Ora italiana (Europe/Rome).') }}</p>
   </fieldset>
 
   <fieldset class="card" id="collab-box">
-    <legend>Collaborazione e commenti</legend>
-    <label class="field" data-not-story>Collaboratori <span class="muted small">(post condiviso, max 3)</span>
+    <legend>{{ t('Collaborazione e commenti') }}</legend>
+    <label class="field" data-not-story>{{ t('Collaboratori') }} <span class="muted small">{{ t('(post condiviso, max 3)') }}</span>
       <input type="text" name="collaborators" value="{{ form.collaborators }}" placeholder="@profilo1, @profilo2" autocomplete="off" autocapitalize="none" spellcheck="false">
     </label>
-    <p class="hint" data-not-story>Ricevono un invito su Instagram: quando lo accettano, il post compare anche sul loro profilo con i like e i commenti in comune. Per taggare persone su una foto usa «Tag» sotto il media.</p>
-    <label class="field" data-not-story>Primo commento
-      <textarea name="first_comment" rows="2" maxlength="2200" placeholder="Pubblicato subito dopo il post, dal tuo account (es. hashtag)">{{ form.first_comment }}</textarea>
+    <p class="hint" data-not-story>{{ t("Ricevono un invito su Instagram: quando lo accettano, il post compare anche sul loro profilo con i like e i commenti in comune. Per taggare persone su una foto usa «Tag» sotto il media.") }}</p>
+    <label class="field" data-not-story>{{ t('Primo commento') }}
+      <textarea name="first_comment" rows="2" maxlength="2200" placeholder="{{ t('Pubblicato subito dopo il post, dal tuo account (es. hashtag)') }}">{{ form.first_comment }}</textarea>
     </label>
-    <label class="check" data-not-story><input type="checkbox" name="comments_disabled" value="true" {% if form.comments_disabled %}checked{% endif %}><span>Disattiva i commenti</span></label>
-    <p class="hint" data-story-only>Le storie non hanno collaboratori né commenti. Puoi comunque taggare persone con «Tag» sotto il media.</p>
+    <label class="check" data-not-story><input type="checkbox" name="comments_disabled" value="true" {% if form.comments_disabled %}checked{% endif %}><span>{{ t('Disattiva i commenti') }}</span></label>
+    <p class="hint" data-story-only>{{ t('Le storie non hanno collaboratori né commenti. Puoi comunque taggare persone con «Tag» sotto il media.') }}</p>
   </fieldset>
 
   <fieldset class="card" id="reel-box">
-    <legend>Opzioni del reel</legend>
-    <div class="field">Copertina
+    <legend>{{ t('Opzioni del reel') }}</legend>
+    <div class="field">{{ t('Copertina') }}
       <input type="hidden" name="cover_media_id" id="cover-id" value="{{ cover.id if cover else '' }}">
       <div class="cover-row">
-        <img id="cover-preview" alt="Copertina" {% if cover %}src="/uploads/{{ cover.id }}/file"{% else %}hidden{% endif %}>
-        <label class="btn small">Scegli foto<input id="cover-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" hidden></label>
-        <button type="button" class="btn small" id="cover-clear" {% if not cover %}hidden{% endif %}>Togli</button>
+        <img id="cover-preview" alt="{{ t('Copertina') }}" {% if cover %}src="/uploads/{{ cover.id }}/file"{% else %}hidden{% endif %}>
+        <label class="btn small">{{ t('Scegli foto') }}<input id="cover-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" hidden></label>
+        <button type="button" class="btn small" id="cover-clear" {% if not cover %}hidden{% endif %}>{{ t('Togli') }}</button>
       </div>
-      <span class="hint" id="cover-msg">Facoltativa, 9:16. Senza copertina puoi scegliere un fotogramma del video.</span>
+      <span class="hint" id="cover-msg">{{ t('Facoltativa, 9:16. Senza copertina puoi scegliere un fotogramma del video.') }}</span>
     </div>
-    <label class="field" id="thumb-field">Fotogramma di copertina (secondo)
+    <label class="field" id="thumb-field">{{ t('Fotogramma di copertina (secondo)') }}
       <input type="number" name="thumb_offset_s" value="{{ form.thumb_offset_s }}" min="0" step="0.1" inputmode="decimal" placeholder="0">
     </label>
-    <label class="field">Nome dell'audio originale
-      <input type="text" name="audio_name" value="{{ form.audio_name }}" maxlength="200" placeholder="Audio originale">
+    <label class="field">{{ t("Nome dell'audio originale") }}
+      <input type="text" name="audio_name" value="{{ form.audio_name }}" maxlength="200" placeholder="{{ t('Audio originale') }}">
     </label>
-    <p class="hint">Si può rinominare una sola volta.</p>
-    <label class="field">Reel di prova
+    <p class="hint">{{ t('Si può rinominare una sola volta.') }}</p>
+    <label class="field">{{ t('Reel di prova') }}
       <select name="trial_strategy">
-        <option value="" {% if not form.trial_strategy %}selected{% endif %}>No, pubblica normalmente</option>
-        <option value="MANUAL" {% if form.trial_strategy == "MANUAL" %}selected{% endif %}>Sì, lo condivido io dall'app se va bene</option>
-        <option value="SS_PERFORMANCE" {% if form.trial_strategy == "SS_PERFORMANCE" %}selected{% endif %}>Sì, condiviso in automatico se va bene</option>
+        <option value="" {% if not form.trial_strategy %}selected{% endif %}>{{ t('No, pubblica normalmente') }}</option>
+        <option value="MANUAL" {% if form.trial_strategy == "MANUAL" %}selected{% endif %}>{{ t("Sì, lo condivido io dall'app se va bene") }}</option>
+        <option value="SS_PERFORMANCE" {% if form.trial_strategy == "SS_PERFORMANCE" %}selected{% endif %}>{{ t('Sì, condiviso in automatico se va bene') }}</option>
       </select>
     </label>
-    <p class="hint">Un reel di prova viene mostrato prima solo a chi non ti segue.</p>
+    <p class="hint">{{ t('Un reel di prova viene mostrato prima solo a chi non ti segue.') }}</p>
   </fieldset>
 
   <details class="card">
-    <summary>Opzioni</summary>
-    <label class="check" id="share-feed"><input type="checkbox" name="share_to_feed" value="true" {% if form.share_to_feed %}checked{% endif %}><span>Mostra il reel anche nel feed del profilo</span></label>
-    <label class="check"><input type="checkbox" name="is_ai_generated" value="true" {% if form.is_ai_generated %}checked{% endif %}><span>Contenuto generato con IA (etichetta di Instagram)</span></label>
-    <label class="check"><input type="checkbox" name="dry_run" value="true" {% if form.dry_run %}checked{% endif %}><span>Prova: fa tutti i controlli ma non pubblica davvero</span></label>
+    <summary>{{ t('Opzioni') }}</summary>
+    <label class="check" id="share-feed"><input type="checkbox" name="share_to_feed" value="true" {% if form.share_to_feed %}checked{% endif %}><span>{{ t('Mostra il reel anche nel feed del profilo') }}</span></label>
+    <label class="check"><input type="checkbox" name="is_ai_generated" value="true" {% if form.is_ai_generated %}checked{% endif %}><span>{{ t("Contenuto generato con IA (etichetta di Instagram)") }}</span></label>
+    <label class="check"><input type="checkbox" name="dry_run" value="true" {% if form.dry_run %}checked{% endif %}><span>{{ t('Prova: fa tutti i controlli ma non pubblica davvero') }}</span></label>
   </details>
 
   <div class="form-actions sticky">
-    {% if post %}<a class="btn" href="/posts/{{ post.id }}">Annulla</a>{% endif %}
-    <button class="btn primary" type="submit" id="submit-btn">{% if post %}Salva{% else %}Crea post{% endif %}</button>
+    {% if post %}<a class="btn" href="/posts/{{ post.id }}">{{ t('Annulla') }}</a>{% endif %}
+    <button class="btn primary" type="submit" id="submit-btn">{% if post %}{{ t('Salva') }}{% else %}{{ t('Crea post') }}{% endif %}</button>
   </div>
 </form>
 {% endblock %}

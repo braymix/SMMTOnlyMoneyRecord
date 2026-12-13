@@ -69,9 +69,10 @@ def logout_session(request: Request) -> None:
     request.session.clear()
 
 
-def flash(request: Request, message: str, kind: str = "ok") -> None:
+def flash(request: Request, msgid: str, kind: str = "ok", **params: object) -> None:
+    """Messaggio in italiano (msgid) + parametri; tradotto al render secondo la lingua."""
     messages = list(request.session.get(SESSION_FLASH, []))
-    messages.append({"kind": kind, "text": message})
+    messages.append({"kind": kind, "msgid": msgid, **params})
     request.session[SESSION_FLASH] = messages[-5:]
 
 

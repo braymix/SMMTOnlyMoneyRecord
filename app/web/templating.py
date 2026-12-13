@@ -15,6 +15,7 @@ from app.config import Settings
 from app.domain.enums import AccountStatus, EventLevel, PostFormat, PostStatus
 from app.domain.timeutil import format_local, utc_to_local, utcnow
 from app.meta.client import COMMENTS_SCOPE, INSIGHTS_SCOPE
+from app.web.i18n import _CURRENT_LOCALE, current_locale, detect_locale, set_locale, translate
 from app.web.security import csrf_token, is_authenticated, pop_flashes
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -77,6 +78,7 @@ INSIGHT_LABELS = [
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 env = templates.env
 env.globals.update(
+    t=lambda msgid, **kw: translate(current_locale(), msgid, **kw),
     STATUS_LABELS=STATUS_LABELS,
     FORMAT_LABELS=FORMAT_LABELS,
     ACCOUNT_STATUS_LABELS=ACCOUNT_STATUS_LABELS,
@@ -170,16 +172,39 @@ def render(
     status_code: int = 200,
     headers: dict[str, str] | None = None,
 ) -> HTMLResponse:
+    locale = detect_locale(request)
+    token = set_locale(locale)
+
+    def t(msgid: str, **kw: object) -> str:
+        return translate(locale, msgid, **kw)
+
+    flashes = []
+    for f in pop_flashes(request):
+        params = {k: v for k, v in f.items() if k not in ("kind", "msgid")}
+        flashes.append({"kind": f["kind"], "text": t(f.get("msgid", ""), **params)})
     ctx: dict[str, Any] = {
         "csrf_token": csrf_token(request),
-        "flashes": pop_flashes(request),
+        "flashes": flashes,
         "logged_in": is_authenticated(request),
         "path": request.url.path,
         "is_htmx": request.headers.get("hx-request") == "true",
+        "t": t,
+        "locale": locale,
+        "STATUS_LABELS": {k: t(v) for k, v in STATUS_LABELS.items()},
+        "FORMAT_LABELS": {k: t(v) for k, v in FORMAT_LABELS.items()},
+        "ACCOUNT_STATUS_LABELS": {k: t(v) for k, v in ACCOUNT_STATUS_LABELS.items()},
+        "LEVEL_LABELS": {k: t(v) for k, v in LEVEL_LABELS.items()},
+        "INSIGHT_LABELS": [(k, t(v)) for k, v in INSIGHT_LABELS],
+        "OPTIONAL_SCOPE_LABELS": [(s, t(v)) for s, v in OPTIONAL_SCOPE_LABELS],
+        "WEEKDAYS": [t(d) for d in WEEKDAYS],
+        "MONTHS": [t(m) for m in MONTHS],
     }
     ctx.update(context or {})
-    response = templates.TemplateResponse(
-        request, name, ctx, status_code=status_code, headers=headers
-    )
+    try:
+        response = templates.TemplateResponse(
+            request, name, ctx, status_code=status_code, headers=headers
+        )
+    finally:
+        _CURRENT_LOCALE.reset(token)
     response.headers.setdefault("Cache-Control", "no-store")
     return response

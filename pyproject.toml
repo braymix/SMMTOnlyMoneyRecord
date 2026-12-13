@@ -79,6 +79,7 @@ ignore = ["S101", "B008", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S108", "S311", "DTZ001"]
 "cli/**" = ["B008"]
+"app/web/i18n_catalog.py" = ["E501"]  # file dati: una voce per riga
 
 [tool.mypy]
 python_version = "3.12"

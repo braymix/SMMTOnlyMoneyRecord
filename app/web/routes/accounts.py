@@ -103,14 +103,15 @@ async def oauth_callback(
         flash(request, str(exc), "error")
     except MetaError as exc:
         log.warning("oauth_failed", error=exc.display)
-        flash(request, f"Instagram ha rifiutato il collegamento: {exc.display}", "error")
+        flash(
+            request, "Instagram ha rifiutato il collegamento: {error}", "error", error=exc.display
+        )
     else:
         if len(connected) == 1:
-            flash(request, f"Account @{connected[0].username} collegato")
+            flash(request, "Account @{username} collegato", username=connected[0].username)
         else:
             flash(
-                request,
-                "Collegati " + ", ".join(f"@{a.username}" for a in connected),
+                request, "Collegati {names}", names=", ".join(f"@{a.username}" for a in connected)
             )
     return RedirectResponse("/accounts", status_code=303)
 
@@ -134,7 +135,12 @@ async def toggle(request: Request, sv: ServicesDep, account_id: int) -> Response
         raise HTTPException(404)
     enable = account.status.value == "disabled"
     updated = await sv.accounts.set_enabled(account_id, enable)
-    flash(request, f"Account {updated.name} {'riattivato' if enable else 'disattivato'}")
+    flash(
+        request,
+        "Account {name} {action}",
+        name=updated.name,
+        action="riattivato" if enable else "disattivato",
+    )
     return RedirectResponse("/accounts", status_code=303)
 
 

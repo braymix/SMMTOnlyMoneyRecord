@@ -7,9 +7,9 @@
   <span class="row-main">
     <span class="row-title">
       {% if show_account %}<strong>{{ p.account.name }}</strong> · {% endif %}{{ FORMAT_LABELS[p.format] }}
-      {% if p.dry_run %}<span class="badge warn">prova</span>{% endif %}
+      {% if p.dry_run %}<span class="badge warn">{{ t('prova') }}</span>{% endif %}
     </span>
-    <span class="row-sub">{{ (p.caption or "(senza didascalia)")|truncate(80) }}</span>
+    <span class="row-sub">{{ (p.caption or t('(senza didascalia)'))|truncate(80) }}</span>
   </span>
   <span class="row-side">
     {{ status_badge(p.status) }}

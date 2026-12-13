@@ -39,6 +39,7 @@ PUBLIC = {
     "/sw.js",
     "/offline",
     "/privacy",
+    "/lang/{locale}",
 }
 
 
@@ -897,7 +898,7 @@ def test_accounts_page_shows_optional_permissions(client: TestClient) -> None:
     page = client.get("/accounts").text
     assert "Commenti ✗" in page
     assert "Statistiche ✗" in page
-    assert "ricollega l'account" in page
+    assert "Per primo commento" in page  # il resto della frase ha l'apostrofo escapato da Jinja
 
 
 async def test_crop_upload_route(client: TestClient, tmp_path: Path) -> None:
@@ -916,3 +917,40 @@ async def test_crop_upload_route(client: TestClient, tmp_path: Path) -> None:
     vid = await add_video(s, tmp_path)
     r3 = client.post(f"/uploads/{vid.id}/crop", data={"format": "reel"})
     assert r3.status_code == 422
+
+
+def test_login_page_italian_by_default(anon: TestClient) -> None:
+    r = anon.get("/login")
+    assert "Entra" in r.text
+    assert '<html lang="it">' in r.text
+
+
+def test_login_page_english_from_browser(anon: TestClient) -> None:
+    r = anon.get("/login", headers={"Accept-Language": "en-US,en;q=0.9"})
+    assert "Log in" in r.text
+    assert "Wrong password." not in r.text  # nessun errore senza tentativo
+    assert '<html lang="en">' in r.text
+
+
+def test_lang_route_sets_cookie(anon: TestClient) -> None:
+    r = anon.get("/lang/en?next=/login", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/login"
+    assert "lang=en" in r.headers["set-cookie"]
+    r2 = anon.get("/login")
+    assert '<html lang="en">' in r2.text
+    assert "Log in" in r2.text
+    # cookiePriorità sul header
+    r3 = anon.get("/login", headers={"Accept-Language": "it-IT"})
+    assert '<html lang="en">' in r3.text
+    # locale non valida -> 404
+    assert anon.get("/lang/fr").status_code == 404
+
+
+def test_pages_english(anon: TestClient, client: TestClient) -> None:
+    client.headers["X-CSRF-Token"] = login(client)
+    r = client.get("/", headers={"Accept-Language": "en"})
+    assert "Home" in r.text
+    r = client.get("/privacy", headers={"Accept-Language": "en-US"})
+    assert "Privacy policy" in r.text
+    assert "Data controller" in r.text

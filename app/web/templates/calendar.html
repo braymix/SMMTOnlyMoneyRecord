@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Calendario{% endblock %}
+{% block title %}{{ t('Calendario') }}{% endblock %}
 {% block content %}
 <div class="page-head">
-  <a class="btn small" href="/calendar?month={{ prev }}" aria-label="Mese precedente">←</a>
+  <a class="btn small" href="/calendar?month={{ prev }}" aria-label="{{ t('Mese precedente') }}">←</a>
   <h1 class="cal-title">{{ MONTHS[first.month - 1]|capitalize }} {{ first.year }}</h1>
-  <a class="btn small" href="/calendar?month={{ next }}" aria-label="Mese successivo">→</a>
+  <a class="btn small" href="/calendar?month={{ next }}" aria-label="{{ t('Mese successivo') }}">→</a>
 </div>
 <div class="cal" role="grid">
   <div class="cal-row cal-head" role="row">{% for d in WEEKDAYS %}<span role="columnheader">{{ d }}</span>{% endfor %}</div>
@@ -15,7 +15,7 @@
         {% set items = by_day.get(day, []) %}
         <a role="gridcell" class="cal-day {% if day == today %}today{% endif %} {% if day < today %}past{% endif %}"
            href="{% if items %}#d{{ day.isoformat() }}{% else %}/posts/new?date={{ day.isoformat() }}{% endif %}"
-           aria-label="{{ day.day }} {{ MONTHS[day.month - 1] }}: {{ items|length }} post">
+           aria-label="{{ day.day }} {{ MONTHS[day.month - 1] }}: {{ items|length }} {{ t('post') }}">
           <span class="dnum">{{ day.day }}</span>
           <span class="dots">{% for p in items[:4] %}<i class="dot st-{{ p.status.value }}"></i>{% endfor %}{% if items|length > 4 %}<b>+{{ items|length - 4 }}</b>{% endif %}</span>
           <span class="cal-items">{% for p in items[:3] %}<span class="cal-chip st-{{ p.status.value }}">{{ (p.published_at or p.scheduled_at)|local("%H:%M") }} {{ p.account.name }}</span>{% endfor %}</span>
@@ -35,13 +35,13 @@
       {% for p in items %}
         <a class="row" href="/posts/{{ p.id }}">
           <span class="row-time big">{{ (p.published_at or p.scheduled_at)|local("%H:%M") }}</span>
-          <span class="row-main"><span class="row-title"><strong>{{ p.account.name }}</strong> · {{ FORMAT_LABELS[p.format] }}</span><span class="row-sub">{{ (p.caption or "(senza didascalia)")|truncate(70) }}</span></span>
+          <span class="row-main"><span class="row-title"><strong>{{ p.account.name }}</strong> · {{ FORMAT_LABELS[p.format] }}</span><span class="row-sub">{{ (p.caption or t('(senza didascalia)'))|truncate(70) }}</span></span>
           <span class="row-side"><span class="badge st-{{ p.status.value }}">{{ STATUS_LABELS[p.status] }}</span></span>
         </a>
       {% endfor %}
     </div>
   {% else %}
-    <p class="muted">Nessun post questo mese. Tocca un giorno per programmarne uno.</p>
+    <p class="muted">{{ t('Nessun post questo mese. Tocca un giorno per programmarne uno.') }}</p>
   {% endfor %}
 </section>
 {% endblock %}

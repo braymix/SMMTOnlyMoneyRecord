@@ -33,6 +33,7 @@ from app.services.container import Services
 from app.services.media import validate_for_format
 from app.services.posts import Mode, PostError, PostInput, load_options
 from app.web.deps import PROTECTED, ServicesDep
+from app.web.i18n import detect_locale
 from app.web.security import flash, verify_csrf
 from app.web.templating import render
 
@@ -396,9 +397,9 @@ async def create_post(request: Request, sv: ServicesDep, form: FormDep) -> Respo
             request, "Pubblicazione avviata" if n == 1 else f"Pubblicazione avviata su {n} account"
         )
     elif data.mode is Mode.DRAFT:
-        flash(request, "Bozza salvata" if n == 1 else f"{n} bozze salvate")
+        flash(request, "Bozza salvata" if n == 1 else "Bozze salvate: {n}", n=n)
     else:
-        flash(request, "Post programmato" if n == 1 else f"Post programmato su {n} account")
+        flash(request, "Post programmato" if n == 1 else "Post programmato su {n} account", n=n)
     return _go(request, f"/posts/{posts[0].id}" if n == 1 else "/posts?status=")
 
 
@@ -549,7 +550,11 @@ async def refresh_insights(request: Request, sv: ServicesDep, post_id: int) -> R
 # --- upload ---------------------------------------------------------------------------------
 
 
-def asset_json(sv: Services, asset: MediaAsset, fmt: PostFormat | None) -> dict[str, Any]:
+def asset_json(
+    sv: Services, asset: MediaAsset, fmt: PostFormat | None, locale: str = "it"
+) -> dict[str, Any]:
+    from app.web.i18n import translate
+
     problems: list[str] = []
     warnings: list[str] = []
     if fmt is not None:
@@ -557,7 +562,11 @@ def asset_json(sv: Services, asset: MediaAsset, fmt: PostFormat | None) -> dict[
             warnings = validate_for_format(asset, fmt)
         except MediaValidationError as exc:
             problems = exc.problems
+    ratio_problem = any(p.startswith("Proporzioni") for p in problems)
+    problems = [translate(locale, p) for p in problems]
+    warnings = [translate(locale, w) for w in warnings]
     return {
+        "ratio_problem": ratio_problem,
         "id": asset.id,
         "kind": asset.kind.value,
         "name": asset.original_filename,
@@ -610,11 +619,13 @@ async def upload(
         fmt = PostFormat(format) if format else None
     except ValueError:
         fmt = None
-    return JSONResponse(asset_json(sv, asset, fmt))
+    return JSONResponse(asset_json(sv, asset, fmt, detect_locale(request)))
 
 
 @router.get("/uploads/check")
-async def check_media(sv: ServicesDep, format: str, ids: str = "") -> JSONResponse:
+async def check_media(
+    request: Request, sv: ServicesDep, format: str, ids: str = ""
+) -> JSONResponse:
     """Ricontrolla i media già caricati quando cambia il formato nel form."""
     try:
         fmt = PostFormat(format)
@@ -626,7 +637,7 @@ async def check_media(sv: ServicesDep, format: str, ids: str = "") -> JSONRespon
             if raw.strip().isdigit():
                 asset = await s.get(MediaAsset, int(raw))
                 if asset is not None:
-                    out.append(asset_json(sv, asset, fmt))
+                    out.append(asset_json(sv, asset, fmt, detect_locale(request)))
     return JSONResponse({"items": out})
 
 
@@ -646,7 +657,7 @@ async def crop_upload(
         asset = await sv.media.crop_image(asset_id, fmt)
     except MediaValidationError as exc:
         return JSONResponse({"error": "; ".join(exc.problems)}, status_code=422)
-    return JSONResponse(asset_json(sv, asset, fmt))
+    return JSONResponse(asset_json(sv, asset, fmt, detect_locale(request)))
 
 
 @router.get("/uploads/{media_id}/file")

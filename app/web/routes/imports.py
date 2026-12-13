@@ -107,5 +107,5 @@ async def apply(request: Request, sv: ServicesDep, token: Annotated[str, Form()]
     except ImportFormatError as exc:
         return render(request, "import.html", {"error": str(exc)}, status_code=422)
     sv.scheduler.wake()
-    flash(request, f"Importati {len(result.created_post_ids)} post")
+    flash(request, "Importati {n} post", n=len(result.created_post_ids))
     return RedirectResponse("/posts?status=scheduled", status_code=303)

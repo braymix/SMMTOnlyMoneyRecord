@@ -10,6 +10,7 @@ from fastapi.responses import RedirectResponse, Response
 from app.auth.passwords import verify_password
 from app.logs import get_logger
 from app.web.deps import SettingsDep
+from app.web.i18n import LANG_COOKIE, LOCALES
 from app.web.security import (
     LoginRateLimiter,
     is_authenticated,
@@ -23,6 +24,18 @@ from app.web.templating import render
 
 log = get_logger("web.auth")
 router = APIRouter()
+
+
+@router.get("/lang/{locale}", include_in_schema=False)
+async def set_lang(locale: str, next: str = "/") -> Response:
+    """Cambia lingua (cookie `lang`); torna a `next` o alla home."""
+    from fastapi import HTTPException
+
+    if locale not in LOCALES:
+        raise HTTPException(404)
+    resp = RedirectResponse(safe_next(next), status_code=303)
+    resp.set_cookie(LANG_COOKIE, locale, max_age=365 * 24 * 3600, samesite="lax")
+    return resp
 
 
 def _ip(request: Request) -> str:

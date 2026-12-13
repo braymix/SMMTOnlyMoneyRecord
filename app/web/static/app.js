@@ -100,7 +100,7 @@
       li.classList.toggle("bad", (problems || []).length > 0);
       const old = $(".crop-btn", li);
       if (old) old.remove();
-      const ratioProblem = (problems || []).some((p) => p.startsWith("Proporzioni"));
+      const ratioProblem = li.dataset.ratioProblem === "1" || (problems || []).some((p) => p.startsWith("Proporzioni"));
       if (ratioProblem && li.dataset.kind === "image") {
         const b = document.createElement("button");
         b.type = "button"; b.className = "icon-btn crop-btn"; b.dataset.crop = "";
@@ -116,6 +116,7 @@
       li.dataset.id = m.id;
       li.dataset.kind = m.kind;
       li.dataset.url = m.url;
+      if (m.ratio_problem) li.dataset.ratioProblem = "1";
       const hidden = document.createElement("input");
       hidden.type = "hidden"; hidden.name = "media_ids"; hidden.value = m.id;
       const tagsHidden = document.createElement("input");
@@ -309,7 +310,7 @@
           .then(async (r) => {
             const body = await r.json().catch(() => ({}));
             if (!r.ok) { setMessages(li, [body.error || `Ritaglio non riuscito (${r.status})`], []); return; }
-            li.dataset.id = body.id; li.dataset.url = body.url;
+            li.dataset.id = body.id; li.dataset.url = body.url; delete li.dataset.ratioProblem;
             $('input[name="media_ids"]', li).value = body.id;
             const prev = $("img,video", li); if (prev) prev.src = body.url + "?t=" + Date.now();
             const dims = $(".muted.small", li); if (dims) dims.textContent = `${body.width || "?"}×${body.height || "?"}`;
