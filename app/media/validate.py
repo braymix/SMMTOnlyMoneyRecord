@@ -49,6 +49,9 @@ VIDEO_MIMES = {".mp4": "video/mp4", ".mov": "video/quicktime"}
 # il limite del container (768 MB). 60 MP è un margine ampio sopra i 1440 px di Meta.
 Image.MAX_IMAGE_PIXELS = 60_000_000
 
+# Tolleranza sul rapporto di aspetto nei controlli (4:5, 1.91:1, ritaglio…).
+RATIO_TOLERANCE = 0.005
+
 
 class MediaValidationError(ValueError):
     def __init__(self, problems: list[str]) -> None:
@@ -84,14 +87,13 @@ def check_ratio(width: int, height: int, limits: ImageLimits | VideoLimits) -> s
     if lo is None or hi is None or height == 0:
         return None
     ratio = width / height
-    tolerance = 0.005
-    if ratio < lo - tolerance:
+    if ratio < lo - RATIO_TOLERANCE:
         target_h = int(width / lo)
         return (
             f"Proporzioni {width}×{height} troppo verticali per il feed (minimo 4:5): "
             f"ritaglia a {width}×{target_h} (4:5)"
         )
-    if ratio > hi + tolerance:
+    if ratio > hi + RATIO_TOLERANCE:
         target_w = int(height * hi)
         return (
             f"Proporzioni {width}×{height} troppo orizzontali (massimo 1.91:1): "
@@ -106,10 +108,9 @@ def target_ratio_for(width: int, height: int, limits: ImageLimits) -> float | No
     if lo is None or hi is None or height == 0:
         return None
     ratio = width / height
-    tolerance = 0.005
-    if ratio < lo - tolerance:
+    if ratio < lo - RATIO_TOLERANCE:
         return lo
-    if ratio > hi + tolerance:
+    if ratio > hi + RATIO_TOLERANCE:
         return hi
     return None
 
@@ -124,7 +125,7 @@ def crop_image(src: Path, out_dir: Path, fmt: PostFormat, target_ratio: float) -
         img2 = ImageOps.exif_transpose(img)
         w, h = img2.size
         cur = w / h if h else target_ratio
-        if abs(cur - target_ratio) <= 0.005:
+        if abs(cur - target_ratio) <= RATIO_TOLERANCE:
             cropped_path = src
         else:
             if cur > target_ratio:  # troppo larga: si restringe la larghezza
@@ -364,7 +365,7 @@ def check_video(probe: VideoProbe, size_bytes: int, fmt: PostFormat) -> VideoChe
         if max(w, h) > limits.max_width:
             problems.append(f"Risoluzione troppo alta ({w}×{h}): massimo 1920 px sul lato lungo")
         ratio = w / h
-        if not limits.min_ratio - 0.005 <= ratio <= limits.max_ratio + 0.005:
+        if not limits.min_ratio - RATIO_TOLERANCE <= ratio <= limits.max_ratio + RATIO_TOLERANCE:
             problems.append(
                 f"Proporzioni {_ratio_text(ratio)} non ammesse per questo formato "
                 f"(da {_ratio_text(limits.min_ratio)} a {_ratio_text(limits.max_ratio)})"

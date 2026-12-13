@@ -399,14 +399,30 @@ class Publisher:
     async def _find_published(self, req: PublishRequest, state: PublishState) -> MediaInfo | None:
         if req.format is PostFormat.STORY:
             return None  # le storie non compaiono in /media
-        since = (state.publish_sent_at or utcnow()) - timedelta(minutes=2)
+        sent_at = state.publish_sent_at or utcnow()
+        since = sent_at - timedelta(minutes=2)
         recent = await self._client.list_recent_media(req.ig_user_id, req.token, limit=10)
+        candidates: list[tuple[datetime | None, MediaInfo]] = []
         for media in recent:
             ts = _parse_ts(media.timestamp)
             same_caption = (media.caption or "").strip() == req.caption.strip()
             if same_caption and (ts is None or ts >= since):
-                return media
-        return None
+                candidates.append((ts, media))
+        if not candidates:
+            return None
+        # A parità di didascalia vince il media più vicino al momento dell'invio:
+        # due post con la stessa didascalia entro 2 minuti non devono confondersi.
+        candidates.sort(key=lambda c: abs((c[0] or sent_at) - sent_at))
+        ts, found = candidates[0]
+        log.info(
+            "publish_reconciled",
+            post_id=req.post_id,
+            media_id=found.id,
+            media_ts=ts.isoformat() if ts else None,
+            sent_at=sent_at.isoformat(),
+            candidates=len(candidates),
+        )
+        return found
 
     # --- dry-run ----------------------------------------------------------------
 

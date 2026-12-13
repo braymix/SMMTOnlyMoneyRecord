@@ -599,3 +599,63 @@ def test_check_request_rejects_bad_options(
 ) -> None:
     with pytest.raises(e.MetaValidationError, match=match):
         check_request(req(fmt, media, caption="", **kw))
+
+
+# --- riconciliazione -----------------------------------------------------------------
+
+
+def _ts(dt: object) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%S%z")  # type: ignore[attr-defined]
+
+
+@respx.mock
+async def test_find_published_picks_closest_to_publish_sent(publisher: Publisher) -> None:
+    """Stessa didascalia su più media: vince quello più vicino all'invio (anti-doppio post)."""
+    sent = utcnow()
+    respx.get(f"{BASE}/{IG_USER}/media").respond(
+        json={
+            "data": [
+                {
+                    "id": "OLD",
+                    "permalink": "https://www.instagram.com/p/OLD/",
+                    "timestamp": _ts(sent - timedelta(minutes=1, seconds=30)),
+                    "caption": "Ciao #rap",
+                },
+                {
+                    "id": "NEW",
+                    "permalink": "https://www.instagram.com/p/NEW/",
+                    "timestamp": _ts(sent - timedelta(seconds=10)),
+                    "caption": "Ciao #rap",
+                },
+            ]
+        }
+    )
+    state = PublishState(step=PublishStep.PUBLISH_SENT, publish_sent_at=sent)
+    found = await publisher._find_published(req(), state)
+    assert found is not None
+    assert found.id == "NEW"
+
+
+@respx.mock
+async def test_find_published_ignores_other_captions_and_old_media(publisher: Publisher) -> None:
+    sent = utcnow()
+    respx.get(f"{BASE}/{IG_USER}/media").respond(
+        json={
+            "data": [
+                {
+                    "id": "ALT",
+                    "permalink": "https://www.instagram.com/p/ALT/",
+                    "timestamp": _ts(sent - timedelta(seconds=5)),
+                    "caption": "un'altra didascalia",
+                },
+                {
+                    "id": "VECCHIO",
+                    "permalink": "https://www.instagram.com/p/VECCHIO/",
+                    "timestamp": _ts(sent - timedelta(minutes=10)),
+                    "caption": "Ciao #rap",
+                },
+            ]
+        }
+    )
+    state = PublishState(step=PublishStep.PUBLISH_SENT, publish_sent_at=sent)
+    assert await publisher._find_published(req(), state) is None

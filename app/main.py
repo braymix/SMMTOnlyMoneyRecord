@@ -22,7 +22,7 @@ from app.logs import configure_logging, get_logger
 from app.scheduler.loop import scheduler_status
 from app.services.container import Services, build_services
 from app.web import media_routes, templating
-from app.web.routes import accounts, auth, dashboard, imports, posts, pwa
+from app.web.routes import accounts, auth, dashboard, imports, posts, pwa, uploads
 from app.web.security import (
     BodyLimitMiddleware,
     LoginRateLimiter,
@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(pwa.public_router)
     app.include_router(auth.router)
     app.include_router(accounts.callback_router)
-    for module in (dashboard, posts, accounts, imports, pwa):
+    for module in (dashboard, posts, uploads, accounts, imports, pwa):
         app.include_router(module.router)
 
     @app.exception_handler(LoginRequired)
