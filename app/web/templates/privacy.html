@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Privacy policy{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Privacy policy</h1>
+  <p><em>Ultimo aggiornamento: dicembre 2026</em></p>
+
+  <h2>1. Titolare del trattamento</h2>
+  <p>
+    Questa istanza di <strong>ig-autopost</strong> è gestita in proprio dall'amministratore
+    dell'istanza (<code>{{ app_host }}</code>). Contatto: <code>{{ contact }}</code>.
+  </p>
+
+  <h2>2. Quali dati trattiamo</h2>
+  <ul>
+    <li><strong>Account Instagram collegati</strong>: ID utente Instagram, username, tipo di account e
+      token di accesso OAuth, <strong>cifrati</strong> (Fernet) nel database e mai mostrati nei log;</li>
+    <li><strong>Post programmati</strong>: testi, media caricati, opzioni (collaboratori, tag, ecc.) e
+      stato di pubblicazione;</li>
+    <li><strong>Media</strong>: i file caricati restano sul server solo il tempo necessario alla
+      pubblicazione (di default {{ retention_days }} giorni, poi cancellati);</li>
+    <li><strong>Notifiche push</strong>: endpoint e chiavi pubbliche del browser iscritto alle notifiche;</li>
+    <li><strong>Log tecnici</strong>: eventi di pubblicazione e accesso, in formato JSON, senza token
+      né URL firmati dei media.</li>
+  </ul>
+
+  <h2>3. Finalità e base giuridica</h2>
+  <p>
+    I dati servono esclusivamente a programmare e pubblicare i tuoi post su Instagram tramite le API
+    ufficiali di Meta, a mostrare lo stato delle pubblicazioni e a inviarti le notifiche di esito.
+    Non vendiamo né condividiamo i dati con terzi, salvo quanto necessario a Meta per erogare il
+    servizio (i media vengono serviti a Meta perché possa scaricarli). Base giuridica: esecuzione del
+    servizio richiesto dall'utente (art. 6.1.b GDPR) e tuo consenso per le notifiche push.
+  </p>
+
+  <h2>4. Conservazione</h2>
+  <p>
+    I token restano cifrati finché l'account è collegato; i media sono cancellati automaticamente
+    dopo {{ retention_days }} giorni; i backup del database sono conservati per 14 giorni.
+    Puoi scollegare un account in qualsiasi momento dall'app (Account → disattiva/ricollega).
+  </p>
+
+  <h2>5. I tuoi diritti</h2>
+  <p>
+    Hai diritto di accesso, rettifica, cancellazione, limitazione e portabilità dei tuoi dati, e di
+    oppurti al trattamento, scrivendo al contatto indicato sopra. Hai anche diritto di reclamo al
+    Garante per la protezione dei dati personali.
+  </p>
+
+  <h2>6. Cookie</h2>
+  <p>Usiamo solo un cookie di sessione tecnica (login) e il service worker della PWA. Nessun cookie di tracciamento.</p>
+</section>
+{% endblock %}

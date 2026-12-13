@@ -66,6 +66,21 @@ async def offline(request: Request) -> Response:
     return render(request, "offline.html", {})
 
 
+@public_router.get("/privacy", include_in_schema=False)
+async def privacy(request: Request) -> Response:
+    # Pública (serve per l'app Meta in Settings → Basic → Privacy Policy URL).
+    st = request.app.state.settings
+    return render(
+        request,
+        "privacy.html",
+        {
+            "app_host": st.app_host,
+            "contact": st.vapid_subject.removeprefix("mailto:"),
+            "retention_days": st.media_retention_days,
+        },
+    )
+
+
 @router.get("/settings")
 async def settings_page(request: Request, sv: ServicesDep) -> Response:
     async with sv.db.session() as s:

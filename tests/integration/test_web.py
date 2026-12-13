@@ -31,7 +31,15 @@ from tests.integration.conftest import FakeNotifier, add_account, add_image
 from tests.meta_fakes import BASE, IG_USER
 
 PASSWORD = "una-password-lunga-123"
-PUBLIC = {"/health", "/login", "/auth/meta/callback", "/manifest.webmanifest", "/sw.js", "/offline"}
+PUBLIC = {
+    "/health",
+    "/login",
+    "/auth/meta/callback",
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/offline",
+    "/privacy",
+}
 
 
 @pytest.fixture
@@ -520,6 +528,13 @@ def test_accounts_page_and_actions(client: TestClient, meta: respx.MockRouter) -
     assert "Il Gruppo" in client.get("/accounts").text
     assert "da 1 a 100" in client.post(f"/accounts/{acc.id}/rename", data={"name": " "}).text
     assert client.post("/accounts/999/verify").status_code == 404
+
+
+def test_privacy_page_is_public(client: TestClient) -> None:
+    r = client.get("/privacy")
+    assert r.status_code == 200
+    assert "Privacy policy" in r.text
+    assert "Titolare del trattamento" in r.text
 
 
 def test_oauth_connect_and_callback(client: TestClient, meta: respx.MockRouter) -> None:
