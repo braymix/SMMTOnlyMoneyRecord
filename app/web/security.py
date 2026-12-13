@@ -14,12 +14,13 @@ import hashlib
 import hmac
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
+from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import Settings
@@ -80,6 +81,22 @@ def pop_flashes(request: Request) -> list[dict[str, str]]:
     return list(request.session.pop(SESSION_FLASH, []))
 
 
+def client_ip(request: Request) -> str:
+    """IP del client per il rate limit del login.
+
+    Il container non pubblica porte: l'unico peer HTTP è il container Traefik, che aggiunge
+    in fondo a `X-Forwarded-For` l'IP del client che si è appena connesso. L'ULTIMO elemento
+    della catena è quindi quello fidato (uvicorn resta senza `--proxy-headers`, così un
+    client non può sovrascrivere l'header). Senza proxy (sviluppo locale) si usa il peer.
+    """
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        last = xff.split(",")[-1].strip()
+        if last:
+            return last[:45]  # lungh. max di un indirizzo IPv6
+    return request.client.host if request.client else "unknown"
+
+
 def safe_next(url: str | None) -> str:
     """Solo percorsi interni (evita open redirect dopo il login)."""
     if not url:
@@ -121,20 +138,26 @@ async def verify_csrf(request: Request) -> None:
 
 
 class LoginRateLimiter:
-    """In memoria: va bene con un solo worker uvicorn (vincolo del server)."""
+    """In memoria: va bene con un solo worker uvicorn (vincolo del server).
+
+    `max_keys` è il tetto delle voci per-IP: senza, ogni richiesta con un IP finto
+    farebbe crescere la mappa senza limite (memoria del container).
+    """
 
     def __init__(
         self,
         max_attempts: int,
         window_s: int,
         global_max: int = 20,
+        max_keys: int = 10_000,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_attempts = max_attempts
         self.window_s = window_s
         self.global_max = global_max
+        self.max_keys = max_keys
         self._clock = clock
-        self._by_ip: dict[str, deque[float]] = defaultdict(deque)
+        self._by_ip: dict[str, deque[float]] = {}
         self._global: deque[float] = deque()
 
     def _prune(self, q: deque[float], window: float) -> None:
@@ -142,15 +165,27 @@ class LoginRateLimiter:
         while q and now - q[0] > window:
             q.popleft()
 
+    def _prune_map(self) -> None:
+        """Elimina le voci scadute; se sono ancora troppe, tieni le più recenti."""
+        now = self._clock()
+        for ip, q in list(self._by_ip.items()):
+            if not q or now - q[-1] > self.window_s:
+                del self._by_ip[ip]
+        if len(self._by_ip) > self.max_keys:
+            recenti = sorted(self._by_ip.items(), key=lambda item: item[1][-1], reverse=True)
+            self._by_ip = dict(recenti[: self.max_keys])
+
     def blocked(self, ip: str) -> bool:
-        q = self._by_ip[ip]
+        q = self._by_ip.setdefault(ip, deque())
         self._prune(q, self.window_s)
         self._prune(self._global, 3600)
+        if len(self._by_ip) > self.max_keys:
+            self._prune_map()
         return len(q) >= self.max_attempts or len(self._global) >= self.global_max
 
     def failure(self, ip: str) -> None:
         now = self._clock()
-        self._by_ip[ip].append(now)
+        self._by_ip.setdefault(ip, deque()).append(now)
         self._global.append(now)
 
     def success(self, ip: str) -> None:
@@ -210,6 +245,70 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+class _BodyTooLarge(Exception):
+    """Interna: sollevata quando il corpo della richiesta supera il limite."""
+
+
+class BodyLimitMiddleware:
+    """Risponde 413 appena il corpo di una richiesta unsafe supera `max_bytes`.
+
+    Controlla subito `content-length` e conta i chunk mientras llegan: copre anche
+    `Transfer-Encoding: chunked`, che non ha content-length. Così `verify_csrf` e gli
+    handler non leggono mai un body oltre il limite (niente upload infiniti in memoria).
+    """
+
+    def __init__(self, app: ASGIApp, *, max_bytes: int) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] not in UNSAFE_METHODS:
+            await self.app(scope, receive, send)
+            return
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdigit() and int(declared) > self.max_bytes:
+            await _reject_too_large(send)
+            return
+        received = 0
+        responded = False
+
+        async def receive_limited() -> Message:
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _BodyTooLarge
+            return message
+
+        async def send_guard(message: Message) -> None:
+            nonlocal responded
+            if message["type"] == "http.response.start":
+                responded = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive_limited, send_guard)
+        except _BodyTooLarge:
+            if not responded:
+                await _reject_too_large(send)
+
+
+async def _reject_too_large(send: Send) -> None:
+    body = b'{"error": "Richiesta troppo grande"}'
+    await send(
+        {
+            "type": "http.response.start",
+            "status": 413,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+            ],
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
 
 
 def template_context(request: Request) -> MutableMapping[str, Any]:

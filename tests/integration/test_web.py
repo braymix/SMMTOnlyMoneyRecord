@@ -171,6 +171,43 @@ def test_login_rate_limited(anon: TestClient) -> None:
     assert "Troppi tentativi" in r.text
 
 
+def test_login_rate_limit_uses_last_forwarded_hop(anon: TestClient) -> None:
+    """L'IP contato è l'ultimo di X-Forwarded-For (quello aggiunto da Traefik)."""
+    token = csrf_of(anon)
+    spoofed = {"X-Forwarded-For": "9.9.9.9, 2.2.2.2"}  # 9.9.9.9 è falsificato, 2.2.2.2 no
+    for _ in range(3):
+        r = anon.post("/login", data={"password": "no", "csrf_token": token}, headers=spoofed)
+        assert r.status_code == 401
+    # il quarto tentativo, anche con la password giusta e un altro hop falsificato, è bloccato
+    r = anon.post(
+        "/login",
+        data={"password": PASSWORD, "csrf_token": token},
+        headers={"X-Forwarded-For": "8.8.8.8, 2.2.2.2"},
+    )
+    assert r.status_code == 429
+    # un altro client reale (ultimo hop diverso) non è bloccato
+    r = anon.post(
+        "/login",
+        data={"password": "no", "csrf_token": token},
+        headers={"X-Forwarded-For": "7.7.7.7, 3.3.3.3"},
+    )
+    assert r.status_code == 401
+
+
+def test_upload_body_limit_from_middleware(web_settings: Settings, meta: respx.MockRouter) -> None:
+    """Un body oltre max_upload_mb (+ margine) prende 413 prima di essere letto."""
+    s = web_settings.model_copy(update={"max_upload_mb": 1})
+    with TestClient(create_app(s), base_url="https://testserver") as c:
+        c.headers["X-CSRF-Token"] = login(c)
+        r = c.post(
+            "/uploads",
+            files={"file": ("big.jpg", b"x" * (3 * 1024 * 1024), "image/jpeg")},
+            data={"format": "photo"},
+        )
+        assert r.status_code == 413
+        assert "troppo grande" in r.json()["error"].lower()
+
+
 def test_csrf_required(client: TestClient) -> None:
     token = client.headers.pop("X-CSRF-Token")
     acc = run(client, add_account, sv(client))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -23,6 +24,7 @@ from app.services.container import Services, build_services
 from app.web import media_routes, templating
 from app.web.routes import accounts, auth, dashboard, imports, posts, pwa
 from app.web.security import (
+    BodyLimitMiddleware,
     LoginRateLimiter,
     LoginRequired,
     SecurityHeadersMiddleware,
@@ -61,7 +63,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     # Disponibili anche prima del lifespan (TestClient senza `with`, handler d'errore).
     app.state.settings = settings
-    app.state.login_limiter = LoginRateLimiter(settings.login_max_attempts, settings.login_window_s)
+    app.state.login_limiter = LoginRateLimiter(
+        settings.login_max_attempts,
+        settings.login_window_s,
+        max_keys=settings.login_limiter_max_keys,
+    )
+    app.state.upload_semaphore = asyncio.Semaphore(settings.max_concurrent_uploads)
     # Stati OAuth emessi da /accounts/connect: il callback li valida qui, così funziona
     # anche se il browser di ritorno da Meta non condivide il cookie di sessione (PWA/iOS).
     app.state.oauth_states = {}
@@ -84,6 +91,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         SecurityHeadersMiddleware,
         csp=build_csp(_media_origins(settings)),
         hsts=settings.is_prod,
+    )
+    # Aggiunto per ultimo = più esterno: blocca un body troppo grande (413) prima che
+    # CSRF o gli handler lo leggano. Il margine di 1 MB copre i campi multipart oltre il file.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=settings.max_upload_mb * 1024 * 1024 + 1024 * 1024,
     )
 
     app.mount("/static", StaticFiles(directory=templating.STATIC_DIR), name="static")

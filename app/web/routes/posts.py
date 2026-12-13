@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import calendar as cal
 import json
-import shutil
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -581,6 +580,10 @@ def asset_json(
     }
 
 
+class _UploadTooLarge(Exception):
+    """Il file supera max_upload_mb durante la copia su disco."""
+
+
 @router.post("/uploads")
 async def upload(
     request: Request,
@@ -589,12 +592,6 @@ async def upload(
     format: Annotated[str, Form()] = "",
 ) -> JSONResponse:
     max_bytes = sv.settings.max_upload_mb * 1024 * 1024
-    declared = int(request.headers.get("content-length") or 0)
-    if declared > max_bytes + 1024 * 1024:
-        return JSONResponse(
-            {"error": f"File troppo grande (massimo {sv.settings.max_upload_mb} MB)"},
-            status_code=413,
-        )
     name = Path(file.filename or "file").name
     suffix = Path(name).suffix.lower()
     if suffix not in UPLOAD_EXT:
@@ -605,10 +602,26 @@ async def upload(
     dest = sv.media.temp_path(suffix)
 
     def _copy() -> None:
+        # Cap durante la copia (cintura, oltre al BodyLimitMiddleware): con
+        # Transfer-Encoding: chunked il content-length manca e il body arriva a chunk.
+        total = 0
         with dest.open("wb") as out:
-            shutil.copyfileobj(file.file, out, length=1024 * 1024)
+            while chunk := file.file.read(1024 * 1024):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise _UploadTooLarge
+                out.write(chunk)
 
-    await asyncio.to_thread(_copy)
+    sem: asyncio.Semaphore = request.app.state.upload_semaphore
+    try:
+        async with sem:
+            await asyncio.to_thread(_copy)
+    except _UploadTooLarge:
+        dest.unlink(missing_ok=True)
+        return JSONResponse(
+            {"error": f"File troppo grande (massimo {sv.settings.max_upload_mb} MB)"},
+            status_code=413,
+        )
     try:
         asset = await sv.media.ingest(dest, name)
     except MediaValidationError as exc:

@@ -13,6 +13,7 @@ from app.web.deps import SettingsDep
 from app.web.i18n import LANG_COOKIE, LOCALES
 from app.web.security import (
     LoginRateLimiter,
+    client_ip,
     is_authenticated,
     login_session,
     logout_session,
@@ -39,7 +40,8 @@ async def set_lang(locale: str, next: str = "/") -> Response:
 
 
 def _ip(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    # Ultimo hop di X-Forwarded-For (aggiunto da Traefik, l'unico peer HTTP del container).
+    return client_ip(request)
 
 
 @router.get("/login")
