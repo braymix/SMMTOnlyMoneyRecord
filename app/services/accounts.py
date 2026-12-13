@@ -75,8 +75,12 @@ class AccountService:
     def authorize_url(self, redirect_uri: str, state: str) -> str:
         return self._client.authorize_url(redirect_uri, state)
 
-    async def connect_from_code(self, code: str, redirect_uri: str) -> Account:
-        """Completa il flusso OAuth: code -> short -> long-lived -> profilo -> account salvato."""
+    async def connect_from_code(self, code: str, redirect_uri: str) -> list[Account]:
+        """Completa il flusso OAuth: code -> short -> long-lived -> profili -> account salvati.
+
+        Login Instagram classico: un solo profilo (/me). Accesso unificato (Facebook Login
+        for Business): tutti gli account Instagram assegnati all'utente Facebook.
+        """
         short = await self._client.exchange_code(code, redirect_uri)
         missing = [s for s in PUBLISH_SCOPES if short.permissions and s not in short.permissions]
         if missing:
@@ -85,50 +89,59 @@ class AccountService:
                 "e lascia attive tutte le autorizzazioni."
             )
         long = await self._client.exchange_long_lived(short.token)
-        profile = await self._client.get_profile(long.token)
-        if profile.account_type not in (
-            AccountType.BUSINESS,
-            AccountType.MEDIA_CREATOR,
-            AccountType.CREATOR,
-        ):
+        if self._client.unified:
+            profiles = await self._client.get_assigned_profiles(long.token)
+        else:
+            profiles = [await self._client.get_profile(long.token)]
+        professional = [
+            p
+            for p in profiles
+            if p.account_type
+            in (AccountType.BUSINESS, AccountType.MEDIA_CREATOR, AccountType.CREATOR)
+        ]
+        if not professional:
+            nomi = ", ".join(f"@{p.username or p.ig_user_id}" for p in profiles) or "nessuno"
             raise AccountError(
-                f"@{profile.username} non è un account professionale: la pubblicazione via API "
-                "richiede un account Business o Creator"
+                f"{nomi}: nessun account Business/Creator — la pubblicazione via API lo richiede"
             )
         now = utcnow()
+        saved: list[Account] = []
         async with self._db.session() as s:
-            account = (
-                await s.execute(select(Account).where(Account.ig_user_id == profile.ig_user_id))
-            ).scalar_one_or_none()
-            created = account is None
-            if account is None:
-                account = Account(
-                    name=profile.username or profile.ig_user_id,
-                    ig_user_id=profile.ig_user_id,
-                    timezone=self._tz,
-                    created_at=now,
+            for profile in professional:
+                account = (
+                    await s.execute(select(Account).where(Account.ig_user_id == profile.ig_user_id))
+                ).scalar_one_or_none()
+                created = account is None
+                if account is None:
+                    account = Account(
+                        name=profile.username or profile.ig_user_id,
+                        ig_user_id=profile.ig_user_id,
+                        timezone=self._tz,
+                        created_at=now,
+                    )
+                    s.add(account)
+                account.username = profile.username
+                account.account_type = profile.account_type
+                account.token_encrypted = self._cipher.encrypt(long.token)
+                account.token_last4 = long.token.last4
+                account.token_expires_at = long.expires_at
+                account.token_refreshed_at = now
+                account.scopes = list(short.permissions or PUBLISH_SCOPES)
+                account.status = AccountStatus.ACTIVE
+                account.status_reason = ""
+                account.last_checked_at = now
+                await s.flush()
+                record_event(
+                    s,
+                    EventKind.AUTH,
+                    f"Account @{profile.username} {'collegato' if created else 'ricollegato'}",
+                    account_id=account.id,
                 )
-                s.add(account)
-            account.username = profile.username
-            account.account_type = profile.account_type
-            account.token_encrypted = self._cipher.encrypt(long.token)
-            account.token_last4 = long.token.last4
-            account.token_expires_at = long.expires_at
-            account.token_refreshed_at = now
-            account.scopes = list(short.permissions or PUBLISH_SCOPES)
-            account.status = AccountStatus.ACTIVE
-            account.status_reason = ""
-            account.last_checked_at = now
-            await s.flush()
-            record_event(
-                s,
-                EventKind.AUTH,
-                f"Account @{profile.username} {'collegato' if created else 'ricollegato'}",
-                account_id=account.id,
-            )
+                saved.append(account)
             await s.commit()
-        log.info("account_connected", account_id=account.id, created=created)
-        return account
+        for account in saved:
+            log.info("account_connected", account_id=account.id, username=account.username)
+        return saved
 
     # --- verifica ---------------------------------------------------------------------
 
@@ -141,7 +154,9 @@ class AccountService:
             scopes = tuple(account.scopes or ())
         missing = tuple(sc for sc in PUBLISH_SCOPES if scopes and sc not in scopes)
         try:
-            profile = await self._client.get_profile(token)
+            # Con id leggiamo /{ig-user-id}: su graph.facebook.com (accesso unificato)
+            # /me restituirebbe l'utente Facebook, non l'account Instagram.
+            profile = await self._client.get_profile(token, ig_user_id=ig_user_id)
             if profile.ig_user_id != ig_user_id:
                 raise AccountError("il token appartiene a un altro account")
             limit = await self._client.get_publishing_limit(ig_user_id, token)

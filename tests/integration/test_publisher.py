@@ -86,7 +86,7 @@ def req(
 
 
 def mock_account(quota_usage: int = 0, quota_total: int = 100) -> None:
-    respx.get(f"{BASE}/me").respond(
+    respx.get(f"{BASE}/{IG_USER}").respond(
         json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
     )
     respx.get(f"{BASE}/{IG_USER}/content_publishing_limit").respond(
@@ -249,21 +249,21 @@ async def test_quota_exhausted_defers_without_creating(publisher: Publisher) -> 
 
 @respx.mock
 async def test_token_for_other_account_is_permission_error(publisher: Publisher) -> None:
-    respx.get(f"{BASE}/me").respond(json={"user_id": "999", "username": "altro"})
+    respx.get(f"{BASE}/{IG_USER}").respond(json={"user_id": "999", "username": "altro"})
     with pytest.raises(e.MetaPermissionError, match="altro"):
         await publisher.publish(req())
 
 
 @respx.mock
 async def test_expired_token_surfaces(publisher: Publisher) -> None:
-    respx.get(f"{BASE}/me").respond(400, json=meta_error(190))
+    respx.get(f"{BASE}/{IG_USER}").respond(400, json=meta_error(190))
     with pytest.raises(e.MetaTokenError):
         await publisher.publish(req())
 
 
 @respx.mock
 async def test_verify_is_cached(publisher: Publisher, ft: FakeTime) -> None:
-    me = respx.get(f"{BASE}/me").respond(json={"user_id": IG_USER})
+    me = respx.get(f"{BASE}/{IG_USER}").respond(json={"user_id": IG_USER})
     await publisher.verify_account(IG_USER, TOKEN)
     await publisher.verify_account(IG_USER, TOKEN)
     assert me.call_count == 1

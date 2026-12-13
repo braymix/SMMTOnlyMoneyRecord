@@ -170,7 +170,9 @@ class Publisher:
         cached = self._verified.get(ig_user_id)
         if cached is not None and self._clock() - cached < self._verify_cache_s:
             return
-        profile = await self._client.get_profile(token)
+        # Con ig_user_id leggiamo /{ig-user-id}: su graph.facebook.com (accesso
+        # unificato) /me restituirebbe l'utente Facebook, non l'account Instagram.
+        profile = await self._client.get_profile(token, ig_user_id=ig_user_id)
         if profile.ig_user_id != ig_user_id:
             raise MetaPermissionError(
                 f"Il token appartiene a un altro account (@{profile.username}): riautorizza"

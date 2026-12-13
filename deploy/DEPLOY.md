@@ -57,23 +57,36 @@ Per passare in futuro a un dominio vero: record A verso `185.91.127.214`, poi `A
 `.env` del server **e** in `gh variable set APP_HOST`, nuovo redirect URI nell'app Meta,
 `docker compose up -d`.
 
-## 2. App Meta (Instagram API con Instagram Login)
+## 2. App Meta (accesso unificato — le app create di recente non hanno più l'«API con Instagram Login» classica)
 
-1. <https://developers.facebook.com/apps> → **Crea app** → caso d'uso «Gestisci messaggi e
-   contenuti su Instagram» (tipo Business).
-2. Nel prodotto **Instagram → Configurazione dell'API con l'accesso con Instagram**:
-   - copia **ID app Instagram** e **chiave segreta dell'app Instagram** (sono diversi dall'ID
-     dell'app Facebook): andranno in `META_APP_ID` e `META_APP_SECRET`;
-   - in «Configura l'accesso aziendale con Instagram» aggiungi l'URI di reindirizzamento OAuth:
+1. <https://developers.facebook.com/apps> → **Crea app** di tipo **Business** → caso d'uso
+   «Gestisci messaggi e contenuti su Instagram».
+2. Nel prodotto **Instagram → API Instagram (accesso unificato)**: seleziona la
+   configurazione (mostra «ID della configurazione», es. `1600575968771330`).
+   - in **URL di reindirizzamento** registra esattamente:
 
      ```
      https://igautopost.185-91-127-214.sslip.io/auth/meta/callback
      ```
 
-3. **Ruoli dell'app → Tester di Instagram**: aggiungi i 4 account (gruppo e pagine personali).
-   Ogni account accetta l'invito dall'app Instagram o da instagram.com → Impostazioni →
-   App e siti web → Inviti per i tester.
-4. L'app può restare in **modalità sviluppo**: per pubblicare sui *propri* account tester non
+   - aggiungi gli account Instagram da collegare in **Account Instagram** (sezione
+     «Genera i token d'accesso»).
+3. In **Impostazioni → Di base** copia **App ID** e **App secret** (pulsante «Mostra»):
+   sono diversi dall'ID della configurazione Instagram.
+4. Nel `.env` metti quindi:
+
+   ```
+   META_LOGIN=facebook
+   META_APP_ID=<App ID Facebook>
+   META_APP_SECRET=<App secret Facebook>
+   META_IG_CONFIG_ID=<ID della configurazione Instagram>
+   ```
+
+   Il login va sul dialog `facebook.com/<versione>/dialog/oauth` con `client_id` +
+   `config_id`; lo scambio del codice e le chiamate Graph avvengono su `graph.facebook.com`.
+5. **Ruoli dell'app → Tester di Instagram** (se l'app è in sviluppo): aggiungi gli account e
+   accetta l'invito da instagram.com → Impostazioni → App e siti web → Inviti per i tester.
+   L'app può restare in **modalità sviluppo**: per pubblicare sui *propri* account tester non
    serve la revisione di Meta. Nel caso d'uso, in **Autorizzazioni**, attiva:
    - `instagram_business_basic` e `instagram_business_content_publish` (obbligatori);
    - `instagram_business_manage_comments` (primo commento e commenti disattivati);
@@ -82,6 +95,10 @@ Per passare in futuro a un dominio vero: record A verso `185.91.127.214`, poi `A
    Gli ultimi due sono facoltativi: se mancano l'app pubblica lo stesso e lo segnala nel
    post e nella pagina Account. Se li attivi dopo aver collegato gli account, ricollegali
    (Account → Collega) per concederli.
+
+> App vecchie con il prodotto «API con Instagram Login» classico: `META_LOGIN=instagram`,
+> `META_APP_ID` = Instagram App ID, nessun `META_IG_CONFIG_ID`; il dialog resta su
+> `instagram.com/oauth/authorize`.
 
 ---
 

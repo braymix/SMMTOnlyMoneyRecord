@@ -304,3 +304,97 @@ async def test_media_counts_and_insights(client: InstagramClient) -> None:
     got = await client.get_media_insights("M1", TOKEN, ("reach", "views", "broken"))
     assert got == {"reach": 120.0, "views": 300.0}
     assert route.calls.last.request.url.params["metric"] == "reach,views,broken"
+
+
+FB_BASE = "https://graph.facebook.com/v27.0"
+
+
+@pytest.fixture
+async def fb_client() -> AsyncIterator[InstagramClient]:
+    async with httpx.AsyncClient() as http:
+        yield InstagramClient(
+            http,
+            api_version="v27.0",
+            app_id="fbapp123",
+            app_secret="fbsecret",
+            graph_host="https://graph.facebook.com",
+            config_id="cfg123",
+        )
+
+
+def test_authorize_url_unified_uses_facebook_dialog(fb_client: InstagramClient) -> None:
+    url = fb_client.authorize_url("https://h.example/auth/meta/callback", "STATE123")
+    parts = urlsplit(url)
+    assert (
+        f"{parts.scheme}://{parts.netloc}{parts.path}"
+        == "https://www.facebook.com/v27.0/dialog/oauth"
+    )
+    q = parse_qs(parts.query)
+    assert q["client_id"] == ["fbapp123"]
+    assert q["config_id"] == ["cfg123"]
+    assert q["response_type"] == ["code"]
+    assert q["redirect_uri"] == ["https://h.example/auth/meta/callback"]
+    assert "instagram_business_content_publish" in q["scope"][0]
+
+
+@respx.mock
+async def test_oauth_exchange_flow_unified(fb_client: InstagramClient) -> None:
+    def oauth(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if params.get("grant_type") == "authorization_code":
+            assert params["client_id"] == "fbapp123"
+            assert params["code"] == "CODE"
+            return httpx.Response(
+                200, json={"access_token": "FBshort123", "token_type": "bearer", "expires_in": 3600}
+            )
+        if params.get("grant_type") == "fb_exchange_token":
+            return httpx.Response(
+                200,
+                json={"access_token": "FBlong456", "token_type": "bearer", "expires_in": 5184000},
+            )
+        return httpx.Response(400, json={"error": {"message": "unexpected"}})
+
+    route = respx.get(f"{FB_BASE}/oauth/access_token").mock(side_effect=oauth)
+    respx.get(f"{FB_BASE}/debug_token").respond(
+        json={
+            "data": {
+                "granted_scopes": [
+                    "instagram_business_basic",
+                    "instagram_business_content_publish",
+                ]
+            }
+        }
+    )
+    grant = await fb_client.exchange_code("CODE", "https://h/cb")
+    assert grant.token.reveal() == "FBshort123"
+    assert grant.permissions == ("instagram_business_basic", "instagram_business_content_publish")
+    assert grant.expires_at is not None
+    assert grant.expires_at > utcnow() + timedelta(minutes=30)
+    assert "FBshort123" not in str(route.calls[0].request.url)
+
+    lg = await fb_client.exchange_long_lived(grant.token)
+    assert lg.token.reveal() == "FBlong456"
+    assert abs(lg.expires_at - (utcnow() + timedelta(days=60))) < timedelta(minutes=1)
+
+    # refresh su Facebook = ri-scambio del token (non esiste ig_refresh_token)
+    rf = await fb_client.refresh_long_lived(grant.token)
+    assert rf.token.reveal() == "FBlong456"
+    assert route.calls[-1].request.url.params["grant_type"] == "fb_exchange_token"
+
+
+@respx.mock
+async def test_assigned_profiles_unified(fb_client: InstagramClient) -> None:
+    respx.get(f"{FB_BASE}/me/assigned_instagram_accounts").respond(
+        json={"data": [{"id": "111"}, {"id": "222"}]}
+    )
+    respx.get(f"{FB_BASE}/111").respond(
+        json={"id": "111", "username": "uno", "account_type": "BUSINESS"}
+    )
+    respx.get(f"{FB_BASE}/222").respond(
+        json={"id": "222", "username": "due", "account_type": "CREATOR"}
+    )
+    profiles = await fb_client.get_assigned_profiles(TOKEN)
+    assert [p.ig_user_id for p in profiles] == ["111", "222"]
+    assert profiles[0].username == "uno"
+    assert profiles[0].account_type is AccountType.BUSINESS
+    assert profiles[1].account_type is AccountType.CREATOR

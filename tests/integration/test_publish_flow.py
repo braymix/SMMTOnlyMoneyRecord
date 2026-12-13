@@ -15,7 +15,7 @@ from app.scheduler.runner import Outcome
 from app.services.container import Services
 from app.services.posts import Mode, PostInput
 from tests.integration.conftest import Clock, add_account, add_image, add_video, mock_meta_ok
-from tests.meta_fakes import BASE, meta_error
+from tests.meta_fakes import BASE, IG_USER, meta_error
 
 
 async def _post(
@@ -319,6 +319,10 @@ async def test_multi_account_batch_publishes_each(
 ) -> None:
     mock_meta_ok(meta)
     other_user = "17841400000000002"
+    # il token del secondo account viene attribuito al primo (id del primo)
+    meta.get(f"{BASE}/{other_user}").respond(
+        json={"id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
+    )
     a1 = await add_account(services)
     a2 = await add_account(services, ig_user_id=other_user, name="Pagina", username="pagina")
     asset = await add_image(services, tmp_path)

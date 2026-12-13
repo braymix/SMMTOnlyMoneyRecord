@@ -24,6 +24,7 @@ def build_instagram_client(settings: Settings, http: httpx.AsyncClient) -> Insta
         app_id=settings.meta_app_id,
         app_secret=settings.meta_app_secret.get_secret_value(),
         graph_host=settings.meta_graph_base.rsplit("/", 1)[0],
+        config_id=settings.meta_ig_config_id,
     )
 
 

@@ -503,7 +503,7 @@ def test_accounts_page_and_actions(client: TestClient, meta: respx.MockRouter) -
     acc = run(client, add_account, sv(client))
     page = client.get("/accounts").text
     assert "Gruppo" in page
-    meta.get(f"{BASE}/me").respond(
+    meta.get(f"{BASE}/{IG_USER}").respond(
         json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
     )
     meta.get(f"{BASE}/{IG_USER}/content_publishing_limit").respond(

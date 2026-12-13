@@ -86,14 +86,20 @@ async def oauth_callback(
         )
         return RedirectResponse("/accounts", status_code=303)
     try:
-        account = await sv.accounts.connect_from_code(code, sv.settings.oauth_redirect_uri)
+        connected = await sv.accounts.connect_from_code(code, sv.settings.oauth_redirect_uri)
     except AccountError as exc:
         flash(request, str(exc), "error")
     except MetaError as exc:
         log.warning("oauth_failed", error=exc.display)
         flash(request, f"Instagram ha rifiutato il collegamento: {exc.display}", "error")
     else:
-        flash(request, f"Account @{account.username} collegato")
+        if len(connected) == 1:
+            flash(request, f"Account @{connected[0].username} collegato")
+        else:
+            flash(
+                request,
+                "Collegati " + ", ".join(f"@{a.username}" for a in connected),
+            )
     return RedirectResponse("/accounts", status_code=303)
 
 

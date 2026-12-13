@@ -57,9 +57,11 @@ async def _account(sv: Services, account_id: int) -> Account:
 
 async def test_connect_creates_then_updates(services: Services, meta: respx.MockRouter) -> None:
     mock_oauth(meta)
-    acc = await services.accounts.connect_from_code(
-        "CODE", "https://test.example.org/auth/meta/callback"
-    )
+    acc = (
+        await services.accounts.connect_from_code(
+            "CODE", "https://test.example.org/auth/meta/callback"
+        )
+    )[0]
     stored = await _account(services, acc.id)
     assert stored.username == "gruppo"
     assert stored.account_type is AccountType.BUSINESS
@@ -68,9 +70,11 @@ async def test_connect_creates_then_updates(services: Services, meta: respx.Mock
     assert stored.token_expires_at is not None
     assert stored.token_expires_at > utcnow() + timedelta(days=59)
     assert stored.timezone == "Europe/Rome"
-    again = await services.accounts.connect_from_code(
-        "CODE2", "https://test.example.org/auth/meta/callback"
-    )
+    again = (
+        await services.accounts.connect_from_code(
+            "CODE2", "https://test.example.org/auth/meta/callback"
+        )
+    )[0]
     assert again.id == acc.id
     async with services.db.session() as s:
         assert len((await s.execute(select(Account))).scalars().all()) == 1
@@ -91,13 +95,13 @@ async def test_connect_rejects_missing_scopes_and_personal(
     meta.get(f"{BASE}/me").respond(
         json={"user_id": IG_USER, "username": "privato", "account_type": "PERSONAL"}
     )
-    with pytest.raises(AccountError, match="professionale"):
+    with pytest.raises(AccountError, match="Business/Creator"):
         await services.accounts.connect_from_code("C", "https://x/cb")
 
 
 async def test_verify_ok_and_token_error(services: Services, meta: respx.MockRouter) -> None:
     acc = await add_account(services, status=AccountStatus.NEEDS_REAUTH)
-    meta.get(f"{BASE}/me").respond(
+    meta.get(f"{BASE}/{IG_USER}").respond(
         json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
     )
     meta.get(f"{BASE}/{IG_USER}/content_publishing_limit").respond(
@@ -109,7 +113,7 @@ async def test_verify_ok_and_token_error(services: Services, meta: respx.MockRou
     assert check.limit.remaining == 47
     assert (await _account(services, acc.id)).status is AccountStatus.ACTIVE
 
-    meta.get(f"{BASE}/me").respond(400, json=meta_error(190))
+    meta.get(f"{BASE}/{IG_USER}").respond(400, json=meta_error(190))
     check = await services.accounts.verify(acc.id)
     assert not check.ok
     assert (await _account(services, acc.id)).status is AccountStatus.NEEDS_REAUTH
@@ -120,11 +124,11 @@ async def test_verify_wrong_owner_and_meta_error(
     services: Services, meta: respx.MockRouter
 ) -> None:
     acc = await add_account(services)
-    meta.get(f"{BASE}/me").respond(json={"user_id": "other"})
+    meta.get(f"{BASE}/{IG_USER}").respond(json={"user_id": "other"})
     check = await services.accounts.verify(acc.id)
     assert not check.ok
     assert "altro account" in check.message
-    meta.get(f"{BASE}/me").respond(500, json=meta_error(2))
+    meta.get(f"{BASE}/{IG_USER}").respond(500, json=meta_error(2))
     assert not (await services.accounts.verify(acc.id)).ok
     assert (await _account(services, acc.id)).status is AccountStatus.ACTIVE
 
@@ -199,3 +203,56 @@ async def test_find_account(services: Services) -> None:
         for ref in ("gruppo rap", "@gruppo_rap", "GRUPPO_RAP", IG_USER):
             assert (await find_account(s, ref)) is not None
         assert await find_account(s, "nessuno") is None
+
+
+FBB = "https://graph.facebook.com/v27.0"
+
+
+async def test_connect_unified_saves_all_assigned(
+    services: Services, meta: respx.MockRouter
+) -> None:
+    import httpx
+
+    from app.meta.client import InstagramClient
+
+    fb = InstagramClient(
+        httpx.AsyncClient(),
+        api_version="v27.0",
+        app_id="fbapp",
+        app_secret="fbsec",
+        graph_host="https://graph.facebook.com",
+        config_id="cfg1",
+    )
+    services.accounts._client = fb
+
+    def oauth(request: httpx.Request) -> httpx.Response:
+        p = request.url.params
+        if p.get("grant_type") == "authorization_code":
+            return httpx.Response(200, json={"access_token": "FBshort", "expires_in": 3600})
+        return httpx.Response(200, json={"access_token": "FBlong", "expires_in": 5184000})
+
+    meta.get(f"{FBB}/oauth/access_token").mock(side_effect=oauth)
+    meta.get(f"{FBB}/debug_token").respond(
+        json={
+            "data": {
+                "granted_scopes": [
+                    "instagram_business_basic",
+                    "instagram_business_content_publish",
+                ]
+            }
+        }
+    )
+    meta.get(f"{FBB}/me/assigned_instagram_accounts").respond(
+        json={"data": [{"id": "111"}, {"id": "222"}]}
+    )
+    meta.get(f"{FBB}/111").respond(
+        json={"id": "111", "username": "uno", "account_type": "BUSINESS"}
+    )
+    meta.get(f"{FBB}/222").respond(json={"id": "222", "username": "due", "account_type": "CREATOR"})
+    accs = await services.accounts.connect_from_code("CODE", "https://x/cb")
+    assert [a.username for a in accs] == ["uno", "due"]
+    async with services.db.session() as s:
+        rows = (await s.execute(select(Account))).scalars().all()
+    assert {a.ig_user_id for a in rows} == {"111", "222"}
+    for a in rows:
+        assert services.accounts.token_of(a).reveal() == "FBlong"

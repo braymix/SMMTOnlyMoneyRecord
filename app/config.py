@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     meta_app_secret: SecretStr = SecretStr("")
     meta_api_version: str = "v27.0"
     meta_login: MetaLogin = MetaLogin.INSTAGRAM
+    # Accesso unificato (app Meta recenti): META_LOGIN=facebook usa il dialog
+    # facebook.com con client_id = App ID Facebook e config_id = ID della
+    # configurazione Instagram mostrata nel dashboard.
+    meta_ig_config_id: str = ""
     meta_container_timeout_s: int = Field(default=600, ge=30)
     meta_http_timeout_s: float = Field(default=30.0, gt=0)
     # Polling dello stato dei container: Meta consiglia ~1 volta al minuto per max 5 min;
@@ -152,6 +156,8 @@ class Settings(BaseSettings):
                 problems.append(f"{name.upper()} contiene ancora il valore d'esempio")
         if self.app_host.startswith("localhost"):
             problems.append("APP_HOST non configurato")
+        if self.meta_login is MetaLogin.FACEBOOK and not self.meta_ig_config_id:
+            problems.append("META_LOGIN=facebook richiede META_IG_CONFIG_ID")
         if self.media_backend is MediaBackend.S3 and not (self.s3_bucket and self.s3_endpoint_url):
             problems.append("MEDIA_BACKEND=s3 richiede S3_BUCKET e S3_ENDPOINT_URL")
         if problems:

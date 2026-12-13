@@ -31,6 +31,9 @@ log = get_logger("meta")
 GRAPH_IG_HOST = "https://graph.instagram.com"
 OAUTH_AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize"
 OAUTH_TOKEN_URL = "https://api.instagram.com/oauth/access_token"  # noqa: S105 - è un URL
+# Accesso unificato (Facebook Login for Business): il dialog OAuth è quello di
+# Facebook con client_id = App ID e config_id = ID configurazione Instagram.
+FB_DIALOG_URL = "https://www.facebook.com"
 
 PUBLISH_SCOPES = ("instagram_business_basic", "instagram_business_content_publish")
 # Facoltativi: servono per primo commento / commenti disattivati e per le statistiche.
@@ -113,12 +116,20 @@ class InstagramClient:
         app_id: str = "",
         app_secret: str = "",
         graph_host: str = GRAPH_IG_HOST,
+        config_id: str = "",
     ) -> None:
         self._http = http
+        self._api_version = api_version
         self._base = f"{graph_host.rstrip('/')}/{api_version}"
         self._graph_host = graph_host.rstrip("/")
         self._app_id = app_id
         self._app_secret = app_secret
+        self._config_id = config_id
+
+    @property
+    def unified(self) -> bool:
+        """True con accesso unificato (config_id presente): dialog Facebook + graph.facebook.com."""
+        return bool(self._config_id)
 
     # --- trasporto -----------------------------------------------------------
 
@@ -188,23 +199,46 @@ class InstagramClient:
 
     # --- account -------------------------------------------------------------
 
-    async def get_profile(self, token: SecretToken) -> Profile:
+    async def get_profile(self, token: SecretToken, ig_user_id: str | None = None) -> Profile:
+        # Senza id: /me (login Instagram classico). Con id: /{ig-user-id}, che su
+        # graph.facebook.com (accesso unificato) è l'unico modo per leggere il profilo IG.
+        path = ig_user_id or "me"
+        fields = (
+            "user_id,username,account_type,name"
+            if ig_user_id is None
+            else "id,username,account_type,name"
+        )
         body = await self._request(
             "GET",
-            self._url("me"),
+            self._url(path),
             token=token,
-            params={"fields": "user_id,username,account_type,name"},
+            params={"fields": fields},
         )
         data = _unwrap(body)
         user_id = str(data.get("user_id") or data.get("id") or "")
         if not user_id:
-            raise MetaError("Risposta /me senza user_id")
+            raise MetaError(f"Risposta /{path} senza user_id")
         return Profile(
             ig_user_id=user_id,
             username=str(data.get("username", "")),
             account_type=parse_account_type(data.get("account_type")),
             name=str(data.get("name", "")),
         )
+
+    async def get_assigned_profiles(self, token: SecretToken) -> list[Profile]:
+        """Accesso unificato: account Instagram assegnati all'utente Facebook loggato."""
+        body = await self._request(
+            "GET",
+            self._url("me/assigned_instagram_accounts"),
+            token=token,
+            params={"fields": "id"},
+        )
+        items = body.get("data") if isinstance(body, dict) else None
+        profiles: list[Profile] = []
+        for item in items or []:
+            if isinstance(item, dict) and item.get("id"):
+                profiles.append(await self.get_profile(token, ig_user_id=str(item["id"])))
+        return profiles
 
     async def get_publishing_limit(self, ig_user_id: str, token: SecretToken) -> PublishingLimit:
         body = await self._request(
@@ -337,12 +371,28 @@ class InstagramClient:
                 "state": state,
             }
         )
+        if self.unified:
+            # Accesso unificato: dialog di Facebook Login for Business con la
+            # configurazione Instagram (config_id) dell'app.
+            query = urlencode(
+                {
+                    "client_id": self._app_id,
+                    "config_id": self._config_id,
+                    "redirect_uri": redirect_uri,
+                    "response_type": "code",
+                    "scope": ",".join(REQUESTED_SCOPES),
+                    "state": state,
+                }
+            )
+            return f"{FB_DIALOG_URL}/{self._api_version}/dialog/oauth?{query}"
         return f"{OAUTH_AUTHORIZE_URL}?{query}"
 
     async def exchange_code(self, code: str, redirect_uri: str) -> TokenGrant:
         """code -> token short-lived (1 h)."""
         # Instagram a volte aggiunge '#_' in coda al code nel redirect.
         code = code.removesuffix("#_")
+        if self.unified:
+            return await self._exchange_code_fb(code, redirect_uri)
         body = await self._request(
             "POST",
             OAUTH_TOKEN_URL,
@@ -366,8 +416,69 @@ class InstagramClient:
             permissions=tuple(perms),
         )
 
+    async def _exchange_code_fb(self, code: str, redirect_uri: str) -> TokenGrant:
+        """Accesso unificato: scambio code su graph.facebook.com/oauth/access_token."""
+        body = await self._request(
+            "GET",
+            self._url("oauth/access_token"),
+            params={
+                "client_id": self._app_id,
+                "client_secret": self._app_secret,
+                "grant_type": "authorization_code",
+                "redirect_uri": redirect_uri,
+                "code": code,
+            },
+            log_path="/oauth/access_token",
+        )
+        data = _unwrap(body)
+        token = SecretToken(str(data["access_token"]))
+        expires_in = data.get("expires_in")
+        # Facebook non restituisce i permessi nello scambio: li leggiamo con debug_token.
+        perms = await self._granted_scopes(token)
+        return TokenGrant(
+            token=token,
+            expires_at=(
+                utcnow() + timedelta(seconds=int(expires_in))
+                if expires_in
+                else utcnow() + timedelta(hours=1)
+            ),
+            permissions=perms,
+        )
+
+    async def _granted_scopes(self, token: SecretToken) -> tuple[str, ...]:
+        try:
+            body = await self._request(
+                "GET",
+                self._url("debug_token"),
+                params={
+                    "input_token": token.reveal(),
+                    "access_token": f"{self._app_id}|{self._app_secret}",
+                },
+                log_path="/debug_token",
+            )
+            data = _unwrap(body)
+            if isinstance(data, dict) and isinstance(data.get("data"), dict):
+                data = data["data"]
+            scopes = data.get("granted_scopes") or [] if isinstance(data, dict) else []
+            return tuple(str(s) for s in scopes)
+        except MetaError:
+            return ()
+
     async def exchange_long_lived(self, short: SecretToken) -> TokenGrant:
         """short-lived -> long-lived (60 giorni)."""
+        if self.unified:
+            body = await self._request(
+                "GET",
+                self._url("oauth/access_token"),
+                params={
+                    "grant_type": "fb_exchange_token",
+                    "client_id": self._app_id,
+                    "client_secret": self._app_secret,
+                    "fb_exchange_token": short.reveal(),
+                },
+                log_path="/oauth/access_token",
+            )
+            return _grant(body)
         body = await self._request(
             "GET",
             f"{self._graph_host}/access_token",
@@ -382,6 +493,9 @@ class InstagramClient:
 
     async def refresh_long_lived(self, token: SecretToken) -> TokenGrant:
         """Rinnova un long-lived (deve avere almeno 24 h e non essere scaduto)."""
+        if self.unified:
+            # Facebook non ha un endpoint di refresh: si ri-scambia il token (valido 60 giorni).
+            return await self.exchange_long_lived(token)
         body = await self._request(
             "GET",
             f"{self._graph_host}/refresh_access_token",

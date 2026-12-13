@@ -89,7 +89,7 @@ def mock_meta_ok(
     meta: respx.MockRouter, *, media_id: str = "M1", quota_usage: int = 0
 ) -> dict[str, respx.Route]:
     routes = {
-        "me": meta.get(f"{BASE}/me").respond(
+        "me": meta.get(f"{BASE}/{IG_USER}").respond(
             json={"user_id": IG_USER, "username": "gruppo", "account_type": "BUSINESS"}
         ),
         "limit": meta.get(f"{BASE}/{IG_USER}/content_publishing_limit").respond(
