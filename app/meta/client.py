@@ -202,12 +202,15 @@ class InstagramClient:
     async def get_profile(self, token: SecretToken, ig_user_id: str | None = None) -> Profile:
         # Senza id: /me (login Instagram classico). Con id: /{ig-user-id}, che su
         # graph.facebook.com (accesso unificato) è l'unico modo per leggere il profilo IG.
+        # Su graph.facebook.com il campo account_type non esiste (errore #100): in modo
+        # unificato chiediamo solo id,username,name.
         path = ig_user_id or "me"
-        fields = (
-            "user_id,username,account_type,name"
-            if ig_user_id is None
-            else "id,username,account_type,name"
-        )
+        if ig_user_id is None:
+            fields = "user_id,username,account_type,name"
+        elif self.unified:
+            fields = "id,username,name"
+        else:
+            fields = "id,username,account_type,name"
         body = await self._request(
             "GET",
             self._url(path),

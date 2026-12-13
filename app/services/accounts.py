@@ -90,15 +90,18 @@ class AccountService:
             )
         long = await self._client.exchange_long_lived(short.token)
         if self._client.unified:
+            # Accesso unificato: gli account assegnati nella console Meta sono il gate;
+            # su graph.facebook.com account_type non è leggibile, quindi non filtriamo qui.
             profiles = await self._client.get_assigned_profiles(long.token)
+            professional = profiles
         else:
             profiles = [await self._client.get_profile(long.token)]
-        professional = [
-            p
-            for p in profiles
-            if p.account_type
-            in (AccountType.BUSINESS, AccountType.MEDIA_CREATOR, AccountType.CREATOR)
-        ]
+            professional = [
+                p
+                for p in profiles
+                if p.account_type
+                in (AccountType.BUSINESS, AccountType.MEDIA_CREATOR, AccountType.CREATOR)
+            ]
         if not professional:
             nomi = ", ".join(f"@{p.username or p.ig_user_id}" for p in profiles) or "nessuno"
             raise AccountError(

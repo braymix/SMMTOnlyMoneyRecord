@@ -387,14 +387,10 @@ async def test_assigned_profiles_unified(fb_client: InstagramClient) -> None:
     respx.get(f"{FB_BASE}/me/assigned_instagram_accounts").respond(
         json={"data": [{"id": "111"}, {"id": "222"}]}
     )
-    respx.get(f"{FB_BASE}/111").respond(
-        json={"id": "111", "username": "uno", "account_type": "BUSINESS"}
-    )
-    respx.get(f"{FB_BASE}/222").respond(
-        json={"id": "222", "username": "due", "account_type": "CREATOR"}
-    )
+    # su graph.facebook.com account_type non esiste (errore #100): solo id,username,name
+    respx.get(f"{FB_BASE}/111").respond(json={"id": "111", "username": "uno", "name": "Uno"})
+    respx.get(f"{FB_BASE}/222").respond(json={"id": "222", "username": "due", "name": "Due"})
     profiles = await fb_client.get_assigned_profiles(TOKEN)
     assert [p.ig_user_id for p in profiles] == ["111", "222"]
     assert profiles[0].username == "uno"
-    assert profiles[0].account_type is AccountType.BUSINESS
-    assert profiles[1].account_type is AccountType.CREATOR
+    assert profiles[0].account_type is AccountType.UNKNOWN
