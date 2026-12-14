@@ -89,7 +89,7 @@ async def test_post_media_ordering_and_fk(db: Database) -> None:
                 storage_key=f"k{i}",
                 mime="image/jpeg",
                 size_bytes=10,
-                sha256="x",
+                sha256=f"hash-{i}",
             )
             for i in range(3)
         ]

@@ -108,7 +108,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=300, ge=1)
     s3_endpoint_url: str = ""
     s3_bucket: str = ""
-    s3_access_key_id: str = ""
+    s3_access_key_id: SecretStr = SecretStr("")
     s3_secret_access_key: SecretStr = SecretStr("")
     s3_region: str = "auto"
 

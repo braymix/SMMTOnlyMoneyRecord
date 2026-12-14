@@ -15,10 +15,24 @@ from app.media.validate import MediaValidationError
 from app.services.container import Services
 from app.services.media import validate_for_format
 from app.web.deps import PROTECTED, ServicesDep
-from app.web.i18n import detect_locale
+from app.web.i18n import detect_locale, translate
 
 router = APIRouter(dependencies=PROTECTED)
 UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".mp4", ".mov"}
+
+
+def _error(request: Request, status_code: int, msgid: str, **params: object) -> JSONResponse:
+    """Errore JSON localizzato (il JS lo mostra così com'è nel body)."""
+    return JSONResponse(
+        {"error": translate(detect_locale(request), msgid, **params)}, status_code=status_code
+    )
+
+
+def _error_problems(request: Request, status_code: int, problems: list[str]) -> JSONResponse:
+    locale = detect_locale(request)
+    return JSONResponse(
+        {"error": "; ".join(translate(locale, p) for p in problems)}, status_code=status_code
+    )
 
 
 def asset_json(
@@ -67,10 +81,7 @@ async def upload(
     name = Path(file.filename or "file").name
     suffix = Path(name).suffix.lower()
     if suffix not in UPLOAD_EXT:
-        return JSONResponse(
-            {"error": "Formato non supportato: usa JPG, PNG, WEBP, HEIC, MP4 o MOV"},
-            status_code=415,
-        )
+        return _error(request, 415, "Formato non supportato: usa JPG, PNG, WEBP, HEIC, MP4 o MOV")
     dest = sv.media.temp_path(suffix)
 
     def _copy() -> None:
@@ -90,14 +101,13 @@ async def upload(
             await asyncio.to_thread(_copy)
     except _UploadTooLarge:
         dest.unlink(missing_ok=True)
-        return JSONResponse(
-            {"error": f"File troppo grande (massimo {sv.settings.max_upload_mb} MB)"},
-            status_code=413,
+        return _error(
+            request, 413, "File troppo grande (massimo # MB)", n=sv.settings.max_upload_mb
         )
     try:
         asset = await sv.media.ingest(dest, name)
     except MediaValidationError as exc:
-        return JSONResponse({"error": "; ".join(exc.problems)}, status_code=422)
+        return _error_problems(request, 422, exc.problems)
     finally:
         await file.close()
     try:
@@ -137,11 +147,11 @@ async def crop_upload(
     try:
         fmt = PostFormat(format)
     except ValueError:
-        return JSONResponse({"error": "Formato non valido"}, status_code=422)
+        return _error(request, 422, "Formato non valido")
     try:
         asset = await sv.media.crop_image(asset_id, fmt)
     except MediaValidationError as exc:
-        return JSONResponse({"error": "; ".join(exc.problems)}, status_code=422)
+        return _error_problems(request, 422, exc.problems)
     return JSONResponse(asset_json(sv, asset, fmt, detect_locale(request)))
 
 

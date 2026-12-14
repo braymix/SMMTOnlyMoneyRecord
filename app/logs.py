@@ -52,6 +52,8 @@ _QUERY_PARAM_RE = re.compile(
 _BEARER_RE = re.compile(r"(?i)\b(bearer|oauth)\s+[A-Za-z0-9._\-~+/=]{8,}")
 # Token Instagram (IGAA…/IGQV…), Facebook (EAA…), Fernet (gAAAAA…).
 _TOKEN_RE = re.compile(r"\b(IGAA|IGQV|EAA|gAAAAA)[A-Za-z0-9_\-=]{16,}")
+# Bot token Telegram nell'URL: https://api.telegram.org/bot<id>:<secret>/…
+_TELEGRAM_BOT_RE = re.compile(r"/bot\d{6,}:[A-Za-z0-9_-]{20,}")
 # URL firmati dei media: si tiene il path, si butta la query.
 _SIGNED_MEDIA_RE = re.compile(r"(/media/[^\s?\"']+)\?[^\s\"']*")
 
@@ -60,6 +62,7 @@ def redact_text(text: str) -> str:
     text = _SIGNED_MEDIA_RE.sub(r"\1?" + REDACTED, text)
     text = _QUERY_PARAM_RE.sub(lambda m: f"{m.group(1)}={REDACTED}", text)
     text = _BEARER_RE.sub(lambda m: f"{m.group(1)} {REDACTED}", text)
+    text = _TELEGRAM_BOT_RE.sub(f"/bot{REDACTED}", text)
     return _TOKEN_RE.sub(REDACTED, text)
 
 

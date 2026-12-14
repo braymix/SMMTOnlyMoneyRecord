@@ -90,6 +90,11 @@ class Account(Base):
 
 class MediaAsset(Base):
     __tablename__ = "media_assets"
+    __table_args__ = (
+        # Un file identico (stesso store + sha256) deve avere UNA sola asset: il vincolo
+        # rende atomico il dedup anche con upload simultanei (vedi MediaService._save).
+        UniqueConstraint("store", "sha256", name="uq_media_store_sha256"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     kind: Mapped[MediaKind] = mapped_column(StrEnumType(MediaKind))

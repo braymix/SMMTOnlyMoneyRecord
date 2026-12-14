@@ -13,7 +13,7 @@ def build_media_store(settings: Settings) -> MediaStore:
         return S3CompatibleMediaStore(
             bucket=settings.s3_bucket,
             endpoint_url=settings.s3_endpoint_url,
-            access_key_id=settings.s3_access_key_id,
+            access_key_id=settings.s3_access_key_id.get_secret_value(),
             secret_access_key=settings.s3_secret_access_key.get_secret_value(),
             region=settings.s3_region,
         )

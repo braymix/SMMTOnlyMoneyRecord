@@ -6,7 +6,7 @@ import socket
 
 import pytest
 
-from app.net import UnsafeUrlError, ensure_public_https
+from app.net import UnsafeUrlError, ensure_public_https, guard_public_resolution
 
 
 @pytest.mark.parametrize(
@@ -53,3 +53,21 @@ def test_rejects_unresolvable_host(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", fake)
     with pytest.raises(UnsafeUrlError, match="non risolvibile"):
         ensure_public_https("https://inesistente.invalid/x")
+
+
+def test_guard_filters_private_ips_at_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Anti DNS-rebinding: dentro il guard, getaddrinfo restituisce solo IP pubblici."""
+    monkeypatch.setattr(
+        socket, "getaddrinfo", _fake_getaddrinfo(["93.184.216.34", "169.254.169.254"])
+    )
+    with guard_public_resolution():
+        infos = socket.getaddrinfo("rebind.example", 443)
+    assert [i[4][0] for i in infos] == ["93.184.216.34"]
+    # fuori dal guard il patch è rimosso
+    assert socket.getaddrinfo is not None
+
+
+def test_guard_raises_if_all_ips_private(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo(["10.0.0.5"]))
+    with guard_public_resolution(), pytest.raises(UnsafeUrlError, match="non pubblici"):
+        socket.getaddrinfo("rebind.example", 443)

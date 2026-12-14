@@ -26,7 +26,7 @@ from app.domain.timeutil import (
 from app.logs import get_logger
 from app.meta.options import TRIAL_STRATEGIES, UserTag, parse_usernames, tags_from_json
 from app.services.container import Services
-from app.services.posts import Mode, PostError, PostInput, load_options
+from app.services.posts import Mode, PostError, PostInput, PostNotFoundError, load_options
 from app.web.deps import PROTECTED, ServicesDep
 from app.web.security import flash
 from app.web.templating import render
@@ -34,7 +34,6 @@ from app.web.templating import render
 log = get_logger("web.posts")
 router = APIRouter(dependencies=PROTECTED)
 PAGE = 30
-UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".mp4", ".mov"}
 
 
 # --- form -----------------------------------------------------------------------------------
@@ -91,7 +90,7 @@ def form_dependency(
     time: Annotated[str, Form()] = "",
     dry_run: Annotated[bool, Form()] = False,
     is_ai_generated: Annotated[bool, Form()] = False,
-    share_to_feed: Annotated[bool, Form()] = False,
+    share_to_feed: Annotated[bool, Form()] = True,
     item_tags: Annotated[list[str] | None, Form()] = None,
     alt_texts: Annotated[list[str] | None, Form()] = None,
     collaborators: Annotated[str, Form()] = "",
@@ -449,8 +448,8 @@ async def post_detail(request: Request, sv: ServicesDep, post_id: int) -> Respon
         "editable": is_editable(post.status),
         "cancellable": is_cancellable(post.status),
     }
-    if request.headers.get("hx-target") == "post-status":
-        return render(request, "partials/post_status.html", ctx)
+    if request.headers.get("hx-target") == "post-status-body":
+        return render(request, "partials/post_status_body.html", ctx)
     return render(request, "post_detail.html", ctx)
 
 
@@ -507,9 +506,9 @@ async def _action(request: Request, sv: Services, post_id: int, name: str) -> Re
             await sv.posts.publish_now(post_id)
             sv.scheduler.wake()
             flash(request, "Pubblicazione avviata")
+    except PostNotFoundError as exc:
+        raise HTTPException(404) from exc
     except PostError as exc:
-        if "inesistente" in str(exc):
-            raise HTTPException(404) from exc
         flash(request, str(exc), "error")
     return _go(request, f"/posts/{post_id}")
 

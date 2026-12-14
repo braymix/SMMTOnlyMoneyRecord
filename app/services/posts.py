@@ -59,6 +59,10 @@ class PostError(ValueError):
         super().__init__("; ".join(self.problems))
 
 
+class PostNotFoundError(PostError):
+    """Post inesistente: le route la mappano su 404 senza fare string matching."""
+
+
 class Mode(StrEnum):
     DRAFT = "draft"
     SCHEDULE = "schedule"
@@ -370,7 +374,7 @@ class PostService:
             await s.execute(select(Post).options(*load_options()).where(Post.id == post_id))
         ).scalar_one_or_none()
         if post is None:
-            raise PostError([f"Post {post_id} inesistente"])
+            raise PostNotFoundError([f"Post {post_id} inesistente"])
         return post
 
 

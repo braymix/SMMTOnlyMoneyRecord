@@ -462,12 +462,12 @@ def test_edit_cancel_retry_publish_now(client: TestClient, tmp_path: Path) -> No
     )
     assert r.status_code == 303
     assert "nuova" in client.get(f"/posts/{post.id}").text
-    # HTMX: il riquadro di stato si aggiorna da solo
+    # HTMX: il riquadro di stato si aggiorna da solo (solo il corpo, non i bottoni)
     partial = client.get(
-        f"/posts/{post.id}", headers={"HX-Request": "true", "HX-Target": "post-status"}
+        f"/posts/{post.id}", headers={"HX-Request": "true", "HX-Target": "post-status-body"}
     )
     assert partial.text.lstrip().startswith("{#") is False
-    assert 'id="post-status"' in partial.text
+    assert 'aria-live="polite"' in client.get(f"/posts/{post.id}").text
     assert "<main" not in partial.text
 
     assert client.post(f"/posts/{post.id}/publish-now", follow_redirects=False).status_code == 303

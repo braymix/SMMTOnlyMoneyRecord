@@ -1,8 +1,8 @@
 /* ig-autopost — mobile first, tema chiaro/scuro automatico. Niente font esterni. */
 :root {
   --bg: #f5f6f8; --surface: #fff; --surface-2: #eef0f3; --text: #16181d; --muted: #646b78;
-  --border: #dfe2e7; --primary: #d6246e; --primary-text: #fff; --focus: #7c4dff;
-  --ok: #138a4b; --ok-bg: #e3f5ea; --warn: #9a6500; --warn-bg: #fff3d6;
+  --border: #dfe2e7; --primary: #c01e62; --primary-text: #fff; --focus: #7c4dff;
+  --ok: #0e7a3d; --ok-bg: #e3f5ea; --warn: #9a6500; --warn-bg: #fff3d6;
   --bad: #c62828; --bad-bg: #fde7e7; --info: #1f5fbf; --info-bg: #e5eefc;
   --radius: 14px; --shadow: 0 1px 2px rgb(0 0 0 / .06);
   --tabbar-h: 64px; --safe-b: env(safe-area-inset-bottom, 0px);

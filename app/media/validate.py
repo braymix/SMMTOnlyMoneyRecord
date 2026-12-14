@@ -33,6 +33,7 @@ from app.media.limits import (
     image_limits,
     video_limits,
 )
+from app.net import guard_public_resolution
 
 try:  # HEIC/HEIF dall'iPhone
     from pillow_heif import register_heif_opener
@@ -428,11 +429,14 @@ async def check_public_url(http: httpx.AsyncClient, url: str, kind: MediaKind) -
     """Verifica che Meta possa scaricare il media: HEAD, con fallback a GET di 1 byte."""
     expected = "image/" if kind is MediaKind.IMAGE else "video/"
     try:
-        resp = await http.head(url, follow_redirects=True, timeout=15)
-        if resp.status_code in (403, 405, 501):
-            resp = await http.get(
-                url, headers={"Range": "bytes=0-0"}, follow_redirects=True, timeout=15
-            )
+        # guard_public_resolution: anche i redirect seguiti da httpx ri-risolvono il DNS,
+        # e il connect non deve mai finire su un IP privato (DNS rebinding).
+        with guard_public_resolution():
+            resp = await http.head(url, follow_redirects=True, timeout=15)
+            if resp.status_code in (403, 405, 501):
+                resp = await http.get(
+                    url, headers={"Range": "bytes=0-0"}, follow_redirects=True, timeout=15
+                )
     except httpx.HTTPError as exc:
         raise MediaValidationError(
             [f"URL pubblico del media non raggiungibile ({type(exc).__name__})"]
