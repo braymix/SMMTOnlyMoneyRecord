@@ -53,6 +53,107 @@
   // --- select che inviano il form ---------------------------------------------------------
   $$("select.auto-submit").forEach((s) => s.addEventListener("change", () => s.form.submit()));
 
+  // --- pagina Log: dashboard (grafici, KPI, live) e controlli scheduler -------------------
+  const logDash = $("#log-dashboard");
+  if (logDash) initLogDashboard(logDash);
+
+  function initLogDashboard(root) {
+    const statsBase = root.dataset.statsUrl || "/logs/stats";
+    const liveList = $("#log-rows");
+    const liveUrl = liveList ? liveList.dataset.liveUrl : null;
+    const toggle = $("#live-toggle");
+
+    // live: rinfresca la prima pagina dei log ogni 5 s (htmx.ajax così processa i nuovi bottoni)
+    let timer = null;
+    let live = true;
+    function setLive(on) {
+      live = on;
+      if (on) { if (!timer) timer = setInterval(poll, 5000); }
+      else { clearInterval(timer); timer = null; }
+      root.classList.toggle("live-off", !on);
+      if (toggle) {
+        toggle.setAttribute("aria-pressed", String(on));
+        const label = $(".live-label", toggle);
+        if (label) label.textContent = on ? tr("Pausa live") : tr("Riprendi live");
+      }
+    }
+    function poll() {
+      if (liveUrl && window.htmx) htmx.ajax("GET", liveUrl, { target: "#log-rows", swap: "innerHTML" });
+    }
+    if (toggle) toggle.addEventListener("click", () => setLive(!live));
+    setLive(true);
+
+    // grafici (Chart.js caricato solo in /logs via extra_head)
+    if (typeof Chart === "undefined") return;
+    const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const palette = ["#c01e62", "#7c4dff", "#1f5fbf", "#0e7a3d", "#9a6500", "#646b78", "#e0709a", "#5b8def"];
+    let lastData = null, timelineChart = null, kindsChart = null;
+
+    function fmtBucket(iso, bucketHours) {
+      const d = new Date(iso);
+      if (bucketHours >= 24) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+      return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    }
+
+    function render() {
+      if (!lastData) return;
+      const text = cssVar("--text"), muted = cssVar("--muted"), border = cssVar("--border");
+      const anim = { duration: reduced ? 0 : 300 };
+      $$("[data-kpi]", root).forEach((el) => {
+        const k = el.dataset.kpi;
+        if (k in lastData.totals) el.textContent = String(lastData.totals[k]);
+      });
+      const tlCanvas = $("#chart-timeline");
+      if (tlCanvas) {
+        const labels = lastData.timeline.map((b) => fmtBucket(b.bucket, lastData.window.bucket_hours));
+        const data = {
+          labels,
+          datasets: [
+            { label: tr("Info"), data: lastData.timeline.map((b) => b.info), backgroundColor: cssVar("--info"), stack: "lv" },
+            { label: tr("Avviso"), data: lastData.timeline.map((b) => b.warning), backgroundColor: cssVar("--warn"), stack: "lv" },
+            { label: tr("Errore"), data: lastData.timeline.map((b) => b.error), backgroundColor: cssVar("--bad"), stack: "lv" },
+          ],
+        };
+        const options = {
+          responsive: true, maintainAspectRatio: false, animation: anim,
+          plugins: { legend: { labels: { color: text } }, tooltip: { mode: "index", intersect: false } },
+          scales: {
+            x: { stacked: true, ticks: { color: muted, maxTicksLimit: 8 }, grid: { color: border } },
+            y: { stacked: true, beginAtZero: true, ticks: { color: muted, precision: 0 }, grid: { color: border } },
+          },
+        };
+        if (timelineChart) { timelineChart.data = data; timelineChart.options = options; timelineChart.update(); }
+        else timelineChart = new Chart(tlCanvas, { type: "bar", data, options });
+      }
+      const kCanvas = $("#chart-kinds");
+      if (kCanvas && lastData.by_kind.length) {
+        const data = {
+          labels: lastData.by_kind.map((k) => k.kind),
+          datasets: [{ data: lastData.by_kind.map((k) => k.count), backgroundColor: lastData.by_kind.map((_, i) => palette[i % palette.length]), borderColor: cssVar("--surface") }],
+        };
+        const options = { responsive: true, maintainAspectRatio: false, animation: anim, plugins: { legend: { position: "bottom", labels: { color: text } } } };
+        if (kindsChart) { kindsChart.data = data; kindsChart.update(); }
+        else kindsChart = new Chart(kCanvas, { type: "doughnut", data, options });
+      }
+    }
+
+    async function load(hours) {
+      const sep = statsBase.includes("?") ? "&" : "?";
+      try {
+        const r = await fetch(`${statsBase}${sep}hours=${hours}`, { headers: { Accept: "application/json" } });
+        if (!r.ok) return;
+        lastData = await r.json();
+        render();
+      } catch (_) { /* rete assente: si riprova al prossimo cambio finestra */ }
+    }
+
+    $$('input[name="log-window"]', root).forEach((r) => r.addEventListener("change", () => load(+r.value)));
+    load(24);
+    // cambio tema chiaro/scuro: ricoloro legend/tick con i nuovi token
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render());
+  }
+
   // --- service worker ---------------------------------------------------------------------
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {}));

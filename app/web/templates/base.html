@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/app.css?v={{ ASSET_VERSION }}">
   <script src="/static/htmx.min.js?v={{ ASSET_VERSION }}" defer></script>
   <script src="/static/app.js?v={{ ASSET_VERSION }}" defer></script>
+  {% block extra_head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
 {% if logged_in %}

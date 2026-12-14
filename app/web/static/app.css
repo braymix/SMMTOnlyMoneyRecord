@@ -273,6 +273,23 @@ input[type=number] { width: 100%; font: inherit; font-size: 16px; color: var(--t
 .login-card input[type=password] { background: #0f1115; color: #fff; border-color: #2b303b; }
 .login-card .btn { margin-top: 1rem; }
 
+/* log dashboard */
+.charts { display: grid; gap: 1rem; }
+@media (min-width: 720px) { .charts { grid-template-columns: 3fr 2fr; } }
+.chart-box { position: relative; height: 230px; }
+.chart-box.tall { height: 260px; }
+@media (min-width: 720px) { .chart-box, .chart-box.tall { height: 280px; } }
+.sched-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.sched-controls .spacer { flex: 1; }
+.sched-controls noscript { display: contents; }
+.sched-controls form { margin: 0; }
+.badge.on { background: var(--ok-bg); color: var(--ok); }
+.badge.off { background: var(--bad-bg); color: var(--bad); }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); display: inline-block; animation: pulse 1.6s ease-in-out infinite; }
+.live-off .live-dot { background: var(--muted); animation: none; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
 /* statistiche e dettagli post */
 .stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .5rem; }
 .stat { background: var(--surface-2); border-radius: 12px; padding: .6rem .75rem; display: flex; flex-direction: column; }

@@ -4,7 +4,7 @@
 // cambia, il browser installa il nuovo service worker e la vecchia cache viene cancellata.
 const VERSION = "__ASSET_VERSION__";
 const CACHE = `igap-static-${VERSION}`;
-const ASSETS = [`/static/app.css?v=${VERSION}`, `/static/app.js?v=${VERSION}`, `/static/htmx.min.js?v=${VERSION}`, "/static/icons/icon-192.png", "/offline"];
+const ASSETS = [`/static/app.css?v=${VERSION}`, `/static/app.js?v=${VERSION}`, `/static/htmx.min.js?v=${VERSION}`, `/static/chart.umd.min.js?v=${VERSION}`, "/static/icons/icon-192.png", "/offline"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

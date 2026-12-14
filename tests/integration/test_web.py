@@ -21,8 +21,8 @@ from sqlalchemy import select
 
 from app.auth.passwords import hash_password
 from app.config import Settings
-from app.db.models import Account, Event, Post, PushSubscription
-from app.domain.enums import AccountStatus, EventKind, PostFormat, PostStatus
+from app.db.models import Account, Event, Post, PushSubscription, SchedulerState
+from app.domain.enums import AccountStatus, EventKind, EventLevel, PostFormat, PostStatus
 from app.domain.timeutil import utc_to_local, utcnow
 from app.main import create_app
 from app.services.container import Services
@@ -995,3 +995,138 @@ def test_pages_english(anon: TestClient, client: TestClient) -> None:
     r = client.get("/privacy", headers={"Accept-Language": "en-US"})
     assert "Privacy policy" in r.text
     assert "Data controller" in r.text
+
+
+# --- log dashboard: stats JSON, controlli scheduler, pagina --------------------------------
+
+
+def _seed_log_events(services: Services, account_id: int) -> None:
+    async def seed() -> None:
+        async with services.db.session() as s:
+            now = utcnow()
+            s.add(
+                Event(
+                    ts=now - timedelta(minutes=30),
+                    kind=EventKind.PUBLISH,
+                    level=EventLevel.INFO,
+                    message="pub ok",
+                    account_id=account_id,
+                )
+            )
+            s.add(
+                Event(
+                    ts=now - timedelta(minutes=20),
+                    kind=EventKind.SCHEDULER,
+                    level=EventLevel.WARNING,
+                    message="ritardo",
+                )
+            )
+            s.add(
+                Event(
+                    ts=now - timedelta(hours=2),
+                    kind=EventKind.SCHEDULER,
+                    level=EventLevel.ERROR,
+                    message="boom",
+                )
+            )
+            s.add(
+                Event(
+                    ts=now - timedelta(hours=30),
+                    kind=EventKind.TOKEN,
+                    level=EventLevel.ERROR,
+                    message="vecchio",
+                )
+            )
+            await s.commit()
+
+    return seed  # type: ignore[return-value]
+
+
+def test_logs_stats_endpoint(client: TestClient) -> None:
+    services = sv(client)
+    acc = run(client, add_account, services)
+    run(client, _seed_log_events(services, acc.id))
+    r = client.get("/logs/stats?hours=24")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["window"]["hours"] == 24
+    assert data["totals"] == {"info": 1, "warning": 1, "error": 1, "total": 3}
+    assert len(data["timeline"]) == 24
+    assert sum(b["info"] for b in data["timeline"]) == 1
+    assert sum(b["warning"] for b in data["timeline"]) == 1
+    assert sum(b["error"] for b in data["timeline"]) == 1
+    assert {b["kind"]: b["count"] for b in data["by_kind"]} == {"publish": 1, "scheduler": 2}
+    assert "running" in data["scheduler"]
+    assert "alive" in data["scheduler"]
+
+    # heartbeat dello scheduler presente: last_tick_at deve essere una stringa ISO (JSON)
+    async def heartbeat() -> None:
+        async with services.db.session() as s:
+            s.add(SchedulerState(id=1, last_tick_at=utcnow(), last_tick_duration_ms=5))
+            await s.commit()
+
+    run(client, heartbeat)
+    r = client.get("/logs/stats?hours=24")
+    assert r.status_code == 200
+    assert isinstance(r.json()["scheduler"]["last_tick_at"], str)
+    # filtri come nella pagina
+    assert client.get("/logs/stats?hours=24&level=error").json()["totals"]["total"] == 1
+    assert client.get("/logs/stats?hours=24&kind=publish").json()["totals"]["total"] == 1
+    assert client.get(f"/logs/stats?hours=24&account={acc.id}").json()["totals"]["total"] == 1
+    assert client.get("/logs/stats?hours=24&account=9999").json()["totals"]["total"] == 0
+    # finestra di 7 giorni: rientra anche l'evento vecchio
+    wide = client.get("/logs/stats?hours=168").json()
+    assert wide["totals"]["error"] == 2
+    assert len(wide["timeline"]) == 24
+    # ore fuori range -> 422
+    assert client.get("/logs/stats?hours=0").status_code == 422
+    assert client.get("/logs/stats?hours=99999").status_code == 422
+
+
+def test_logs_scheduler_controls(client: TestClient) -> None:
+    services = sv(client)
+    services.settings.scheduler_enabled = True  # nei test di default è disattivato
+    sched = services.scheduler
+    # Tick offline: niente job di rete durante i test.
+    sched._refresh_tokens = None  # type: ignore[attr-defined]
+    sched._purge_media = None  # type: ignore[attr-defined]
+    sched._engagement = None  # type: ignore[attr-defined]
+    assert not sched.running
+    r = client.post("/logs/scheduler/start", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert sched.running
+    assert "Ferma" in r.text
+    r = client.post("/logs/scheduler/wake", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    r = client.post("/logs/scheduler/stop", headers={"HX-Request": "true"})
+    assert r.status_code == 200
+    assert not sched.running
+    assert "Avvia" in r.text
+    # senza HTMX la POST torna a /logs con redirect
+    r = client.post("/logs/scheduler/start", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/logs"
+    assert sched.running
+    run(client, services.scheduler.stop)
+    assert not sched.running
+
+
+def test_logs_scheduler_controls_require_csrf(anon: TestClient) -> None:
+    login(anon)  # sessione valida ma niente header X-CSRF-Token
+    assert anon.post("/logs/scheduler/start").status_code == 403
+    assert anon.post("/logs/scheduler/stop").status_code == 403
+    assert anon.post("/logs/scheduler/wake").status_code == 403
+
+
+def test_logs_page_has_dashboard(client: TestClient) -> None:
+    sv(client).settings.scheduler_enabled = True  # pulsanti start/stop visibili
+    page = client.get("/logs").text
+    assert 'id="log-dashboard"' in page
+    assert 'id="chart-timeline"' in page
+    assert 'id="chart-kinds"' in page
+    assert "/static/chart.umd.min.js" in page
+    assert 'id="sched-controls"' in page
+    assert 'id="live-toggle"' in page
+    assert "/logs/stats" in page
+    assert "/logs/scheduler/start" in page  # fermo all'avvio: c'è Avvia, non Ferma
+    assert "/logs/scheduler/wake" in page

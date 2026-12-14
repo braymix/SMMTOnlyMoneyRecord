@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}{{ t('Log') }}{% endblock %}
+{% block extra_head %}<script src="/static/chart.umd.min.js?v={{ ASSET_VERSION }}" defer></script>{% endblock %}
 {% block content %}
+<div id="log-dashboard" data-stats-url="/logs/stats?level={{ filters.level }}&kind={{ filters.kind }}&account={{ filters.account or '' }}&post={{ filters.post or '' }}">
 <h1>{{ t('Log') }}</h1>
 <form class="filters" method="get" action="/logs">
   <select name="level" class="auto-submit" aria-label="{{ t('Livello') }}">
@@ -20,9 +22,42 @@
   {% if filters.post %}<input type="hidden" name="post" value="{{ filters.post }}"><a class="chip" href="/logs" aria-current="true">{{ t('Post {id}', id=filters.post) }} ✕</a>{% endif %}
   <noscript><button class="btn small">{{ t('Filtra') }}</button></noscript>
 </form>
+
+<section class="stats" aria-label="{{ t('Riepilogo ultime 24 ore') }}">
+  <div class="stat"><span class="num" data-kpi="total">{{ kpi_total }}</span><span>{{ t('Eventi (24 h)') }}</span></div>
+  <div class="stat"><span class="num" data-kpi="info">{{ kpi['info'] }}</span><span>{{ t('Info') }}</span></div>
+  <div class="stat"><span class="num" data-kpi="warning">{{ kpi['warning'] }}</span><span>{{ t('Avvisi') }}</span></div>
+  <div class="stat bad"><span class="num" data-kpi="error">{{ kpi['error'] }}</span><span>{{ t('Errori') }}</span></div>
+</section>
+
 <section class="card">
-  <ul class="events" id="log-rows">
+  <div class="card-head">
+    <h2>{{ t('Andamento') }}</h2>
+    <div class="segmented" role="group" aria-label="{{ t('Finestra temporale') }}">
+      <label><input type="radio" name="log-window" value="24" checked><span>{{ t('24 h') }}</span></label>
+      <label><input type="radio" name="log-window" value="168"><span>{{ t('7 giorni') }}</span></label>
+      <label><input type="radio" name="log-window" value="720"><span>{{ t('30 giorni') }}</span></label>
+    </div>
+  </div>
+  <div class="charts">
+    <div class="chart-box tall"><canvas id="chart-timeline" role="img" aria-label="{{ t('Eventi nel tempo per livello') }}">{{ t('Eventi nel tempo per livello') }}</canvas></div>
+    <div class="chart-box"><canvas id="chart-kinds" role="img" aria-label="{{ t('Eventi per tipo') }}">{{ t('Eventi per tipo') }}</canvas></div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>{{ t('Scheduler') }}</h2></div>
+  {% include "partials/scheduler_controls.html" %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>{{ t('Eventi') }}</h2>
+    <button id="live-toggle" class="btn small" type="button" aria-pressed="true"><span class="live-dot" aria-hidden="true"></span><span class="live-label">{{ t('Pausa live') }}</span></button>
+  </div>
+  <ul class="events" id="log-rows" data-live-url="/logs?level={{ filters.level }}&kind={{ filters.kind }}&account={{ filters.account or '' }}&post={{ filters.post or '' }}&page=1">
     {% include "partials/log_rows.html" %}
   </ul>
 </section>
+</div>
 {% endblock %}

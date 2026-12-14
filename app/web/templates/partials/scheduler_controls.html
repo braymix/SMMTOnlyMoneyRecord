@@ -1,0 +1,31 @@
+<div id="sched-controls" class="sched-controls">
+  {% if scheduler_enabled %}
+    {% if running %}<span class="badge on">{{ t('attivo') }}</span>{% else %}<span class="badge off">{{ t('fermo') }}</span>{% endif %}
+    <span class="muted small">
+      {{ t('Ultimo giro') }}:
+      {% if scheduler.last_tick_at %}
+        {{ scheduler.last_tick_at|local('%d/%m %H:%M:%S') }}{% if scheduler.seconds_ago is not none %} · {{ t('da {s} s', s=scheduler.seconds_ago) }}{% endif %}
+      {% else %}{{ t('mai') }}{% endif %}
+    </span>
+    <span class="spacer"></span>
+    {% if running %}
+      <button class="btn small danger" type="button" hx-post="/logs/scheduler/stop" hx-target="#sched-controls" hx-swap="outerHTML" data-confirm="{{ t('Fermare lo scheduler? I post programmati non partiranno finché non lo riavvii.') }}">{{ t('Ferma') }}</button>
+    {% else %}
+      <button class="btn small primary" type="button" hx-post="/logs/scheduler/start" hx-target="#sched-controls" hx-swap="outerHTML">{{ t('Avvia') }}</button>
+    {% endif %}
+    <button class="btn small" type="button" hx-post="/logs/scheduler/wake" hx-target="#sched-controls" hx-swap="outerHTML" {% if not running %}disabled{% endif %}>{{ t('Giro ora') }}</button>
+    <noscript>
+      <form method="post" action="{% if running %}/logs/scheduler/stop{% else %}/logs/scheduler/start{% endif %}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn small {% if running %}danger{% else %}primary{% endif %}">{% if running %}{{ t('Ferma') }}{% else %}{{ t('Avvia') }}{% endif %}</button>
+      </form>
+      <form method="post" action="/logs/scheduler/wake">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="btn small" {% if not running %}disabled{% endif %}>{{ t('Giro ora') }}</button>
+      </form>
+    </noscript>
+  {% else %}
+    <span class="badge off">{{ t('disattivato') }}</span>
+    <span class="muted small">{{ t('Scheduler disattivato dalle impostazioni') }}</span>
+  {% endif %}
+</div>

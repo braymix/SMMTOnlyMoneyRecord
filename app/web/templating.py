@@ -25,7 +25,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 def _asset_version() -> str:
     """Hash degli asset: cambia a ogni deploy che li modifica (cache del browser e della PWA)."""
     h = hashlib.sha256()
-    for name in ("app.css", "app.js", "htmx.min.js"):
+    for name in ("app.css", "app.js", "htmx.min.js", "chart.umd.min.js"):
         h.update((STATIC_DIR / name).read_bytes())
     return h.hexdigest()[:10]
 
@@ -99,6 +99,10 @@ JS_STRINGS = [
     "Invio non riuscito: {error}",
     "Errore di rete: riprova.",
     "Richiesta non riuscita ({status}). Ricarica e riprova.",
+    "Pausa live",
+    "Riprendi live",
+    "Errore",
+    "Avviso",
 ]
 
 # Ordine e nomi delle statistiche mostrate nel dettaglio del post.
