@@ -17,6 +17,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -91,9 +92,18 @@ class Account(Base):
 class MediaAsset(Base):
     __tablename__ = "media_assets"
     __table_args__ = (
-        # Un file identico (stesso store + sha256) deve avere UNA sola asset: il vincolo
-        # rende atomico il dedup anche con upload simultanei (vedi MediaService._save).
-        UniqueConstraint("store", "sha256", name="uq_media_store_sha256"),
+        # Un file identico (stesso store + sha256) deve avere UNA sola asset ATTIVA: indice
+        # parcial (deleted_at IS NULL) così gli asset soft-deleted non bloccano il vincolo e
+        # il dedup runtime (che ignora i deleted) resta coerente. Rende atomico il dedup
+        # anche con upload simultanei (vedi MediaService._save).
+        Index(
+            "uq_media_store_sha256",
+            "store",
+            "sha256",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
