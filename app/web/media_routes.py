@@ -43,5 +43,11 @@ async def serve_media(
     return FileResponse(
         path,
         media_type=_MIME.get(path.suffix.lower(), "application/octet-stream"),
-        headers={"Cache-Control": "private, max-age=3600", "X-Robots-Tag": "noindex"},
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Robots-Tag": "noindex",
+            # inline (non attachment): il media va visualizzato, non scaricato; il nome è
+            # derivato dall'estensione già validata da safe_key.
+            "Content-Disposition": f'inline; filename="media{path.suffix.lower()}"',
+        },
     )

@@ -20,6 +20,7 @@ from app.db.models import PushSubscription
 from app.db.session import Database
 from app.domain.timeutil import utcnow
 from app.logs import get_logger
+from app.net import ensure_public_https, guard_public_resolution
 
 log = get_logger("notify")
 
@@ -94,15 +95,19 @@ def pywebpush_sender(private_key: str, subject: str) -> WebPushSender:
     from pywebpush import WebPushException, webpush
 
     def send(subscription: dict[str, Any], data: str) -> None:
+        # L'endpoint è validato già in subscribe, ma va ricontrollato a ogni invio:
+        # pywebpush (requests) ri-risolve il DNS e segue i redirect senza rivalidarli.
+        ensure_public_https(str(subscription.get("endpoint", "")))
         try:
-            webpush(
-                subscription_info=subscription,
-                data=data,
-                vapid_private_key=private_key,
-                vapid_claims={"sub": subject},
-                ttl=24 * 3600,
-                timeout=10,
-            )
+            with guard_public_resolution():
+                webpush(
+                    subscription_info=subscription,
+                    data=data,
+                    vapid_private_key=private_key,
+                    vapid_claims={"sub": subject},
+                    ttl=24 * 3600,
+                    timeout=10,
+                )
         except WebPushException as exc:
             status = getattr(exc.response, "status_code", None)
             if status in (404, 410):

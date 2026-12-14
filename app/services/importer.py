@@ -57,13 +57,14 @@ from app.meta.options import (
     tags_from_json,
     tags_need_position,
 )
-from app.net import UnsafeUrlError, ensure_public_https
+from app.net import UnsafeUrlError, ensure_public_https, guard_public_resolution
 from app.services.accounts import find_account
 from app.services.media import MediaService, kind_from_filename
 from app.services.posts import Mode, PostError, PostInput, PostService
 
 MAX_ROWS = 500
-MAX_REMOTE_BYTES = 300 * 1024 * 1024
+# Cap dei download remoti: derivato dal limite reale di upload (un file più grande
+# verrebbe comunque rifiutato da MediaService.ingest, meglio non scaricarlo).
 
 
 class ImportFormatError(ValueError):
@@ -366,22 +367,28 @@ class Importer:
         size = 0
         for _ in range(5):
             url = self._public(url)
-            async with self._http.stream("GET", url, follow_redirects=False, timeout=60) as resp:
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    location = resp.headers.get("location")
-                    if not location:
-                        raise MediaValidationError(["redirect senza intestazione Location"])
-                    url = str(httpx.URL(url).join(location))
-                    continue
-                if resp.status_code != 200:
-                    raise MediaValidationError([f"download HTTP {resp.status_code}"])
-                with dest.open("wb") as f:
-                    async for chunk in resp.aiter_bytes():
-                        size += len(chunk)
-                        if size > MAX_REMOTE_BYTES:
-                            raise MediaValidationError(["file remoto troppo grande"])
-                        f.write(chunk)
-                return
+            # guard_public_resolution: la connessione reale non deve ri-risolvere a IP privati
+            # (DNS rebinding) anche se il check URL è passato. Il guard avvolge anche l'ingresso
+            # in async with, che è dove avviene il connect TCP.
+            with guard_public_resolution():
+                async with self._http.stream(
+                    "GET", url, follow_redirects=False, timeout=60
+                ) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        location = resp.headers.get("location")
+                        if not location:
+                            raise MediaValidationError(["redirect senza intestazione Location"])
+                        url = str(httpx.URL(url).join(location))
+                        continue
+                    if resp.status_code != 200:
+                        raise MediaValidationError([f"download HTTP {resp.status_code}"])
+                    with dest.open("wb") as f:
+                        async for chunk in resp.aiter_bytes():
+                            size += len(chunk)
+                            if size > self._media.max_upload_bytes:
+                                raise MediaValidationError(["file remoto troppo grande"])
+                            f.write(chunk)
+                    return
         raise MediaValidationError(["troppi redirect"])
 
     @staticmethod

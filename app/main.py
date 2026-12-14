@@ -88,16 +88,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         same_site="lax",
         https_only=settings.is_prod,
     )
+    # BodyLimit va dentro SecurityHeaders (aggiunto prima = più interno): blocca un body
+    # troppo grande (413) prima che CSRF o gli handler lo leggano, e la sua risposta 413
+    # attraversa comunque SecurityHeaders, che è il più esterno e mette gli header di
+    # sicurezza su TUTTE le risposte. Il margine di 1 MB copre i campi multipart oltre il file.
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=settings.max_upload_mb * 1024 * 1024 + 1024 * 1024,
+    )
     app.add_middleware(
         SecurityHeadersMiddleware,
         csp=build_csp(_media_origins(settings)),
         hsts=settings.is_prod,
-    )
-    # Aggiunto per ultimo = più esterno: blocca un body troppo grande (413) prima che
-    # CSRF o gli handler lo leggano. Il margine di 1 MB copre i campi multipart oltre il file.
-    app.add_middleware(
-        BodyLimitMiddleware,
-        max_bytes=settings.max_upload_mb * 1024 * 1024 + 1024 * 1024,
     )
 
     app.mount("/static", StaticFiles(directory=templating.STATIC_DIR), name="static")

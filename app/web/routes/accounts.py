@@ -16,7 +16,7 @@ from app.domain.enums import PostStatus
 from app.domain.timeutil import utcnow
 from app.logs import get_logger
 from app.meta.errors import MetaError
-from app.services.accounts import AccountError
+from app.services.accounts import AccountError, AccountNotFoundError
 from app.web.deps import PROTECTED, ServicesDep
 from app.web.security import SESSION_OAUTH_STATE, flash
 from app.web.templating import render
@@ -151,8 +151,8 @@ async def rename(
     try:
         await sv.accounts.rename(account_id, name)
         flash(request, "Nome aggiornato")
+    except AccountNotFoundError as exc:
+        raise HTTPException(404) from exc
     except AccountError as exc:
-        if "inesistente" in str(exc):
-            raise HTTPException(404) from exc
         flash(request, str(exc), "error")
     return RedirectResponse("/accounts", status_code=303)

@@ -32,6 +32,10 @@ class AccountError(Exception):
     pass
 
 
+class AccountNotFoundError(AccountError):
+    """Account inesistente: le route la mappano su 404 senza fare string matching."""
+
+
 @dataclass(frozen=True)
 class AccountCheck:
     ok: bool
@@ -334,7 +338,7 @@ class AccountService:
 async def _get(s: AsyncSession, account_id: int) -> Account:
     account = await s.get(Account, account_id)
     if account is None:
-        raise AccountError(f"account {account_id} inesistente")
+        raise AccountNotFoundError(f"account {account_id} inesistente")
     return account
 
 

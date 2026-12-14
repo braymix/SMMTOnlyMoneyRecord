@@ -6,13 +6,52 @@ endpoint Web Push): scheme https obbligatorio e host che risolve solo a IP pubbl
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import socket
+from collections.abc import Iterator
+from typing import Any
 from urllib.parse import urlsplit
 
 
 class UnsafeUrlError(ValueError):
     """L'URL non è https oppure risolve a un indirizzo IP non pubblico."""
+
+
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+@contextlib.contextmanager
+def guard_public_resolution() -> Iterator[None]:
+    """Anti DNS-rebinding TOCTOU: durante il fetch, ogni IP risolto deve essere pubblico.
+
+    `ensure_public_https` valida la risoluzione, ma la connessione reale ri-risolve il DNS:
+    senza questo guard un dominio controllato può rispondere IP pubblico al check e un IP
+    privato (169.254.169.254, 10.x, …) al connect. Il filtro si applica a tutte le
+    risoluzioni nella finestra, ma ogni altro fetch dell'app è comunque verso host pubblici.
+    """
+    original = socket.getaddrinfo
+
+    def guarded(host: Any, port: Any, *args: Any, **kwargs: Any) -> list[tuple[Any, ...]]:
+        infos = original(host, port, *args, **kwargs)
+        public = [i for i in infos if _is_public_ip(ipaddress.ip_address(i[4][0]))]
+        if not public:
+            raise UnsafeUrlError(f"«{host}» risolve solo a indirizzi non pubblici")
+        return public
+
+    socket.getaddrinfo = guarded
+    try:
+        yield
+    finally:
+        socket.getaddrinfo = original
 
 
 def ensure_public_https(url: str) -> str:
@@ -35,12 +74,5 @@ def _ensure_host_public(host: str) -> None:
         raise UnsafeUrlError(f"host non risolvibile: {host}") from exc
     for info in infos:
         ip = ipaddress.ip_address(info[4][0])
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
+        if not _is_public_ip(ip):
             raise UnsafeUrlError(f"«{host}» risolve a un indirizzo non pubblico ({ip})")

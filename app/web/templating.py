@@ -60,6 +60,47 @@ MONTHS = [
 
 OPTIONAL_SCOPE_LABELS = [(COMMENTS_SCOPE, "Commenti"), (INSIGHTS_SCOPE, "Statistiche")]
 
+# Stringhe usate da app.js: iniettate in base.html come dizionario JSON (meta name="i18n")
+# così anche il JS rispetta la lingua scelta (IT/EN).
+JS_STRINGS = [
+    "Tocca di nuovo per confermare",
+    "Pubblica ora",
+    "Salva bozza",
+    "Programma",
+    "Ritaglia al formato ammesso",
+    "Tag e testo alternativo",
+    "Tagga",
+    "Username non valido",
+    "@{name} è già taggato",
+    "Massimo 20 persone",
+    "Togli @{username}",
+    "Sposta su",
+    "Sposta giù",
+    "Rimuovi",
+    "Nei video si taggano solo gli username, senza posizione.",
+    "Tocca la foto per posizionare il tag (facoltativo), poi scrivi lo username.",
+    "Tocca la foto nel punto della persona, poi scrivi lo username.",
+    "Testo alternativo",
+    "(descrizione per chi usa lettori di schermo)",
+    "caricamento…",
+    "elaborazione…",
+    "convertita in JPEG",
+    "Connessione interrotta",
+    "La copertina deve essere una foto",
+    "Copertina pronta.",
+    "caricamento non riuscito ({status})",
+    "Ritaglio non riuscito ({status})",
+    "Questo browser non supporta le notifiche push.",
+    "Notifiche bloccate: riattivale dalle impostazioni del browser.",
+    "Attive su questo dispositivo.",
+    "Non attive su questo dispositivo.",
+    "Attivazione non riuscita: {error}",
+    "Notifica di prova inviata.",
+    "Invio non riuscito: {error}",
+    "Errore di rete: riprova.",
+    "Richiesta non riuscita ({status}). Ricarica e riprova.",
+]
+
 # Ordine e nomi delle statistiche mostrate nel dettaglio del post.
 INSIGHT_LABELS = [
     ("views", "Visualizzazioni"),
@@ -110,22 +151,25 @@ def local_input(dt: datetime | None) -> str:
 
 
 def relative(dt: datetime | None, now: datetime | None = None) -> str:
-    """'tra 2 h', '5 min fa'... per la dashboard."""
+    """'tra 2 h', '5 min fa'... per la dashboard (localizzato)."""
     if dt is None:
         return "—"
+    locale = current_locale()
     delta = (dt - (now or utcnow())).total_seconds()
     future = delta >= 0
     s = abs(delta)
     if s < 60:
-        text = "pochi secondi"
+        text = translate(locale, "pochi secondi")
     elif s < 3600:
-        text = f"{int(s // 60)} min"
+        text = translate(locale, "{n} min", n=int(s // 60))
     elif s < 86400:
-        text = f"{int(s // 3600)} h"
+        text = translate(locale, "{n} h", n=int(s // 3600))
     else:
         days = int(s // 86400)
-        text = "1 giorno" if days == 1 else f"{days} giorni"
-    return f"tra {text}" if future else f"{text} fa"
+        text = (
+            translate(locale, "1 giorno") if days == 1 else translate(locale, "{n} giorni", n=days)
+        )
+    return translate(locale, "tra {t}", t=text) if future else translate(locale, "{t} fa", t=text)
 
 
 def filesize(n: int | None) -> str:
@@ -140,12 +184,15 @@ def filesize(n: int | None) -> str:
 
 
 def metric(value: float | None, key: str = "") -> str:
-    """12345 -> '12.345'; il tempo medio di visione arriva in millisecondi."""
+    """12345 -> '12.345' (IT) o '12,345' (EN); il tempo medio di visione arriva in millisecondi."""
     if value is None:
         return "—"
+    locale = current_locale()
     if key == "ig_reels_avg_watch_time":
-        return f"{value / 1000:.1f} s".replace(".", ",")
-    return f"{int(value):,}".replace(",", ".")
+        s = f"{value / 1000:.1f}"
+        return f"{s.replace('.', ',')} s" if locale == "it" else f"{s} s"
+    grouped = f"{int(value):,}"
+    return grouped.replace(",", ".") if locale == "it" else grouped
 
 
 env.filters.update(
@@ -198,6 +245,7 @@ def render(
         "OPTIONAL_SCOPE_LABELS": [(s, t(v)) for s, v in OPTIONAL_SCOPE_LABELS],
         "WEEKDAYS": [t(d) for d in WEEKDAYS],
         "MONTHS": [t(m) for m in MONTHS],
+        "js_strings": {k: t(k) for k in JS_STRINGS},
     }
     ctx.update(context or {})
     try:

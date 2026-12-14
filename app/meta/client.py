@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -530,10 +530,17 @@ def _grant(body: Any) -> TokenGrant:
     )
 
 
+def _safe_permalink(value: Any) -> str | None:
+    """Il permalink arriva da Meta ma finisce in un href del template: solo https, oppure None."""
+    if not isinstance(value, str) or not value:
+        return None
+    return value if urlsplit(value).scheme == "https" else None
+
+
 def _media_info(data: dict[str, Any]) -> MediaInfo:
     return MediaInfo(
         id=str(data.get("id", "")),
-        permalink=data.get("permalink"),
+        permalink=_safe_permalink(data.get("permalink")),
         timestamp=data.get("timestamp"),
         caption=data.get("caption"),
     )

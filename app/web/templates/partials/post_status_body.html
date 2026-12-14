@@ -1,0 +1,19 @@
+{% from "_macros.html" import status_badge %}
+{# Corpo dello stato: è l'unico nodo che fa polling (hx-swap outerHTML su #post-status-body),
+   così i bottoni in .actions non vengono distrutti e il focus non si perde. aria-live avvisa
+   gli screen reader quando lo stato cambia. #}
+<div class="status-line">
+  {{ status_badge(post.status) }}
+  {% if post.status == PostStatus.SCHEDULED %}
+    <span>{% if post.next_attempt_at %}{{ t('nuovo tentativo {t}', t=post.next_attempt_at|relative) }}{% else %}{{ post.scheduled_at|relative }}{% endif %}</span>
+  {% elif post.status == PostStatus.PUBLISHING %}
+    <span class="spinner" aria-hidden="true"></span><span>{{ t('Instagram sta elaborando il contenuto…') }}</span>
+  {% elif post.status == PostStatus.PUBLISHED and post.permalink %}
+    <a href="{{ post.permalink }}" target="_blank" rel="noopener noreferrer">{{ t('Apri su Instagram') }} ↗</a>
+  {% endif %}
+  {% if post.dry_run %}<span class="badge warn">{{ t('prova') }}</span>{% endif %}
+</div>
+{% if post.last_error_message and post.status in (PostStatus.FAILED, PostStatus.SCHEDULED) %}
+  <p class="error-text" role="alert">{{ t(post.last_error_message) }}</p>
+{% endif %}
+{% if post.attempts %}<p class="muted small">{{ t('Tentativi') }}: {{ post.attempts }}</p>{% endif %}

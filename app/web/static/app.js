@@ -5,8 +5,37 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const csrf = () => ($('meta[name="csrf-token"]') || {}).content || "";
 
+  // --- i18n: dizionario iniettato dal server (meta name="i18n" in base.html) --------------
+  const I18N = (() => {
+    try { return JSON.parse(($('meta[name="i18n"]') || {}).content || "{}"); } catch (_) { return {}; }
+  })();
+  const tr = (key, params) => {
+    let s = I18N[key] || key;
+    if (params) for (const k of Object.keys(params)) s = s.split("{" + k + "}").join(String(params[k]));
+    return s;
+  };
+
   // --- HTMX: token CSRF su ogni richiesta -------------------------------------------------
   document.addEventListener("htmx:configRequest", (e) => { e.detail.headers["X-CSRF-Token"] = csrf(); });
+
+  // --- HTMX: un errore HTTP/rete non deve passare inosservato ------------------------------
+  function showFlash(text) {
+    const main = $("#main");
+    if (!main) return;
+    const div = document.createElement("div");
+    div.className = "flash error";
+    div.setAttribute("role", "alert");
+    div.textContent = text;
+    main.prepend(div);
+    setTimeout(() => div.remove(), 8000);
+  }
+  document.addEventListener("htmx:responseError", (e) => {
+    if (e.detail.xhr && e.detail.xhr.status === 401) { window.location.href = "/login"; return; }
+    const status = (e.detail.xhr && e.detail.xhr.status) || 0;
+    showFlash(tr("Richiesta non riuscita ({status}). Ricarica e riprova.", { status }));
+  });
+  document.addEventListener("htmx:sendError", () => showFlash(tr("Errore di rete: riprova.")));
+  document.addEventListener("htmx:timeout", () => showFlash(tr("Errore di rete: riprova.")));
 
   // --- conferma a due tocchi (niente dialog bloccanti) -------------------------------------
   document.addEventListener("click", (e) => {
@@ -16,7 +45,7 @@
     e.preventDefault();
     const label = btn.textContent;
     btn.classList.add("confirming");
-    btn.textContent = "Tocca di nuovo per confermare";
+    btn.textContent = tr("Tocca di nuovo per confermare");
     btn.title = btn.dataset.confirm;
     setTimeout(() => { btn.classList.remove("confirming"); btn.textContent = label; }, 4000);
   }, true);
@@ -81,7 +110,7 @@
       const mode = currentMode();
       when.classList.toggle("disabled", mode === "now");
       $$("input", when).forEach((i) => { i.disabled = mode === "now"; i.required = mode === "schedule"; });
-      if (!form.dataset.isEdit) submit.textContent = { now: "Pubblica ora", draft: "Salva bozza", schedule: "Programma" }[mode];
+      if (!form.dataset.isEdit) submit.textContent = { now: tr("Pubblica ora"), draft: tr("Salva bozza"), schedule: tr("Programma") }[mode];
     }
     function refreshCaption() {
       const text = caption.value;
@@ -100,11 +129,12 @@
       li.classList.toggle("bad", (problems || []).length > 0);
       const old = $(".crop-btn", li);
       if (old) old.remove();
-      const ratioProblem = li.dataset.ratioProblem === "1" || (problems || []).some((p) => p.startsWith("Proporzioni"));
+      // Solo il flag del server (ratio_problem), non il confronto sulle stringhe tradotte.
+      const ratioProblem = li.dataset.ratioProblem === "1";
       if (ratioProblem && li.dataset.kind === "image") {
         const b = document.createElement("button");
         b.type = "button"; b.className = "icon-btn crop-btn"; b.dataset.crop = "";
-        b.textContent = "✂"; b.title = "Ritaglia al formato ammesso"; b.setAttribute("aria-label", "Ritaglia al formato ammesso");
+        b.textContent = "✂"; b.title = tr("Ritaglia al formato ammesso"); b.setAttribute("aria-label", tr("Ritaglia al formato ammesso"));
         const actions = $(".media-actions", li);
         if (actions) actions.prepend(b);
       }
@@ -129,14 +159,14 @@
       const meta = document.createElement("span"); meta.className = "media-meta";
       const name = document.createElement("span"); name.className = "media-name"; name.textContent = m.name;
       const dims = document.createElement("span"); dims.className = "muted small";
-      dims.textContent = `${m.width || "?"}×${m.height || "?"}` + (m.duration_s ? ` · ${m.duration_s.toFixed(1)} s` : "") + (m.converted ? " · convertita in JPEG" : "");
+      dims.textContent = `${m.width || "?"}×${m.height || "?"}` + (m.duration_s ? ` · ${m.duration_s.toFixed(1)} s` : "") + (m.converted ? ` · ${tr("convertita in JPEG")}` : "");
       const msg = document.createElement("span"); msg.className = "media-msg";
       meta.append(name, dims, msg);
       const actions = document.createElement("span"); actions.className = "media-actions";
-      [["↑", "-1", "Sposta su"], ["↓", "1", "Sposta giù"]].forEach(([t, d, l]) => {
+      [["↑", "-1", tr("Sposta su")], ["↓", "1", tr("Sposta giù")]].forEach(([t, d, l]) => {
         const b = document.createElement("button"); b.type = "button"; b.className = "icon-btn"; b.dataset.move = d; b.textContent = t; b.setAttribute("aria-label", l); actions.appendChild(b);
       });
-      const rm = document.createElement("button"); rm.type = "button"; rm.className = "icon-btn danger"; rm.dataset.remove = ""; rm.textContent = "✕"; rm.setAttribute("aria-label", "Rimuovi");
+      const rm = document.createElement("button"); rm.type = "button"; rm.className = "icon-btn danger"; rm.dataset.remove = ""; rm.textContent = "✕"; rm.setAttribute("aria-label", tr("Rimuovi"));
       actions.appendChild(rm);
       li.append(hidden, tagsHidden, altHidden, preview, meta, actions);
       list.appendChild(li);
@@ -156,7 +186,7 @@
       if ($(".tag-panel", li)) return;
       const actions = $(".media-actions", li);
       const toggle = el("button", "icon-btn tag-toggle");
-      toggle.type = "button"; toggle.dataset.tagsToggle = ""; toggle.setAttribute("aria-label", "Tag e testo alternativo"); toggle.setAttribute("aria-expanded", "false");
+      toggle.type = "button"; toggle.dataset.tagsToggle = ""; toggle.setAttribute("aria-label", tr("Tag e testo alternativo")); toggle.setAttribute("aria-expanded", "false");
       actions.prepend(toggle);
       const panel = el("div", "tag-panel"); panel.hidden = true;
       if (isImage(li)) {
@@ -176,17 +206,17 @@
       panel.appendChild(el("p", "hint tag-hint"));
       const row = el("div", "inline-form");
       const user = el("input", "tag-user"); user.type = "text"; user.placeholder = "@username"; user.autocapitalize = "none"; user.autocomplete = "off"; user.spellcheck = false;
-      const add = el("button", "btn small", "Tagga"); add.type = "button";
+      const add = el("button", "btn small", tr("Tagga")); add.type = "button";
       row.append(user, add);
       panel.append(row, el("p", "hint error-text tag-err"), el("ul", "tag-list"));
       const addTag = () => {
         const name = user.value.trim().replace(/^@+/, "");
         const err = $(".tag-err", panel);
         err.textContent = "";
-        if (!/^[A-Za-z0-9._]{1,30}$/.test(name)) { err.textContent = "Username non valido"; return; }
+        if (!/^[A-Za-z0-9._]{1,30}$/.test(name)) { err.textContent = tr("Username non valido"); return; }
         const tags = readTags(li);
-        if (tags.some((t) => t.username.toLowerCase() === name.toLowerCase())) { err.textContent = `@${name} è già taggato`; return; }
-        if (tags.length >= 20) { err.textContent = "Massimo 20 persone"; return; }
+        if (tags.some((t) => t.username.toLowerCase() === name.toLowerCase())) { err.textContent = tr("@{name} è già taggato", { name }); return; }
+        if (tags.length >= 20) { err.textContent = tr("Massimo 20 persone"); return; }
         const tag = { username: name };
         if (canPos(li) && li._point) Object.assign(tag, li._point);
         else if (needsPos(li)) Object.assign(tag, { x: 0.5, y: 0.5 });
@@ -201,8 +231,8 @@
       });
       if (isImage(li)) {
         const altHidden = $('input[name="alt_texts"]', li);
-        const lab = el("label", "field alt-field", "Testo alternativo ");
-        lab.appendChild(el("span", "muted small", "(descrizione per chi usa lettori di schermo)"));
+        const lab = el("label", "field alt-field", tr("Testo alternativo") + " ");
+        lab.appendChild(el("span", "muted small", tr("(descrizione per chi usa lettori di schermo)")));
         const ta = el("textarea"); ta.rows = 2; ta.maxLength = 1000; ta.value = altHidden.value;
         ta.addEventListener("input", () => { altHidden.value = ta.value; });
         lab.appendChild(ta);
@@ -220,10 +250,10 @@
       toggle.textContent = tags.length ? `🏷${tags.length}` : "🏷";
       const fmt = currentFormat();
       $(".tag-hint", panel).textContent = !isImage(li)
-        ? "Nei video si taggano solo gli username, senza posizione."
+        ? tr("Nei video si taggano solo gli username, senza posizione.")
         : fmt === "story"
-          ? "Tocca la foto per posizionare il tag (facoltativo), poi scrivi lo username."
-          : "Tocca la foto nel punto della persona, poi scrivi lo username.";
+          ? tr("Tocca la foto per posizionare il tag (facoltativo), poi scrivi lo username.")
+          : tr("Tocca la foto nel punto della persona, poi scrivi lo username.");
       const altField = $(".alt-field", panel);
       if (altField) altField.hidden = fmt === "story";
       const stage = $(".tag-stage", panel);
@@ -241,7 +271,7 @@
       ul.textContent = "";
       tags.forEach((t) => {
         const item = el("li", "chip", "@" + t.username + " ");
-        const rm = el("button", "chip-x", "✕"); rm.type = "button"; rm.dataset.untag = t.username; rm.setAttribute("aria-label", `Togli @${t.username}`);
+        const rm = el("button", "chip-x", "✕"); rm.type = "button"; rm.dataset.untag = t.username; rm.setAttribute("aria-label", tr("Togli @{username}", { username: t.username }));
         item.appendChild(rm);
         ul.appendChild(item);
       });
@@ -266,7 +296,7 @@
       const file = coverInput.files[0];
       coverInput.value = "";
       if (!file) return;
-      coverMsg.textContent = `${file.name}: caricamento…`;
+      coverMsg.textContent = `${file.name}: ${tr("caricamento…")}`;
       pending += 1; submit.disabled = true;
       const data = new FormData();
       data.append("file", file);
@@ -274,13 +304,13 @@
         .then(async (r) => {
           const body = await r.json().catch(() => ({}));
           if (r.status === 401) { window.location.href = "/login"; return; }
-          if (!r.ok) { coverMsg.textContent = body.error || `Caricamento non riuscito (${r.status})`; return; }
-          if (body.kind !== "image") { coverMsg.textContent = "La copertina deve essere una foto"; return; }
+          if (!r.ok) { coverMsg.textContent = body.error || tr("caricamento non riuscito ({status})", { status: r.status }); return; }
+          if (body.kind !== "image") { coverMsg.textContent = tr("La copertina deve essere una foto"); return; }
           coverId.value = body.id; coverPrev.src = body.url;
-          coverMsg.textContent = "Copertina pronta.";
+          coverMsg.textContent = tr("Copertina pronta.");
           refreshCover();
         })
-        .catch(() => { coverMsg.textContent = "Connessione interrotta"; })
+        .catch(() => { coverMsg.textContent = tr("Connessione interrotta"); })
         .finally(() => { pending -= 1; if (pending === 0) submit.disabled = false; });
     });
 
@@ -309,14 +339,14 @@
         fetch(`/uploads/${li.dataset.id}/crop`, { method: "POST", body: data, headers: { "X-CSRF-Token": csrf(), Accept: "application/json" } })
           .then(async (r) => {
             const body = await r.json().catch(() => ({}));
-            if (!r.ok) { setMessages(li, [body.error || `Ritaglio non riuscito (${r.status})`], []); return; }
+            if (!r.ok) { setMessages(li, [body.error || tr("Ritaglio non riuscito ({status})", { status: r.status })], []); return; }
             li.dataset.id = body.id; li.dataset.url = body.url; delete li.dataset.ratioProblem;
             $('input[name="media_ids"]', li).value = body.id;
             const prev = $("img,video", li); if (prev) prev.src = body.url + "?t=" + Date.now();
             const dims = $(".muted.small", li); if (dims) dims.textContent = `${body.width || "?"}×${body.height || "?"}`;
             setMessages(li, body.problems, body.warnings);
           })
-          .catch(() => setMessages(li, ["Connessione interrotta"], []))
+          .catch(() => setMessages(li, [tr("Connessione interrotta")], []))
           .finally(() => { cr.disabled = false; });
       }
     });
@@ -337,7 +367,7 @@
       xhr.setRequestHeader("X-CSRF-Token", csrf());
       xhr.setRequestHeader("Accept", "application/json");
       xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) bar.value = Math.round((ev.loaded / ev.total) * 100); };
-      xhr.upload.onload = () => { label.textContent = `${file.name} — elaborazione…`; bar.removeAttribute("value"); };
+      xhr.upload.onload = () => { label.textContent = `${file.name} — ${tr("elaborazione…")}`; bar.removeAttribute("value"); };
       const done = () => { pending -= 1; if (pending === 0) submit.disabled = false; };
       xhr.onload = () => {
         done();
@@ -352,10 +382,10 @@
         } else {
           row.classList.add("err");
           bar.remove();
-          label.textContent = `${file.name}: ${body.error || "caricamento non riuscito (" + xhr.status + ")"}`;
+          label.textContent = `${file.name}: ${body.error || tr("caricamento non riuscito ({status})", { status: xhr.status })}`;
         }
       };
-      xhr.onerror = () => { done(); row.classList.add("err"); bar.remove(); label.textContent = `${file.name}: connessione interrotta`; };
+      xhr.onerror = () => { done(); row.classList.add("err"); bar.remove(); label.textContent = `${file.name}: ${tr("Connessione interrotta")}`; };
       xhr.send(data);
     }
 
@@ -403,7 +433,7 @@
     const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
     const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-      state.textContent = "Questo browser non supporta le notifiche push.";
+      state.textContent = tr("Questo browser non supporta le notifiche push.");
       if (isIOS && !standalone) $("#push-ios-hint").hidden = false;
       return;
     }
@@ -411,7 +441,7 @@
     async function render() {
       const sub = await reg.pushManager.getSubscription();
       const denied = Notification.permission === "denied";
-      state.textContent = denied ? "Notifiche bloccate: riattivale dalle impostazioni del browser." : sub ? "Attive su questo dispositivo." : "Non attive su questo dispositivo.";
+      state.textContent = denied ? tr("Notifiche bloccate: riattivale dalle impostazioni del browser.") : sub ? tr("Attive su questo dispositivo.") : tr("Non attive su questo dispositivo.");
       on.hidden = !!sub || denied; off.hidden = !sub; test.hidden = !sub;
     }
     on.addEventListener("click", async () => {
@@ -422,7 +452,7 @@
         const key = $('meta[name="vapid-key"]').content;
         const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) });
         await postJSON("/push/subscribe", sub.toJSON());
-      } catch (err) { state.textContent = `Attivazione non riuscita: ${err.message}`; }
+      } catch (err) { state.textContent = tr("Attivazione non riuscita: {error}", { error: err.message }); }
       on.disabled = false;
       await render();
     });
@@ -433,7 +463,7 @@
     });
     test.addEventListener("click", async () => {
       test.disabled = true;
-      try { await postJSON("/push/test"); state.textContent = "Notifica di prova inviata."; } catch (err) { state.textContent = `Invio non riuscito: ${err.message}`; }
+      try { await postJSON("/push/test"); state.textContent = tr("Notifica di prova inviata."); } catch (err) { state.textContent = tr("Invio non riuscito: {error}", { error: err.message }); }
       test.disabled = false;
     });
     await render();

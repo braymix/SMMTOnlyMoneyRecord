@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -162,7 +163,8 @@ async def add_video(
     sv: Services, tmp: Path, *, width: int = 1080, height: int = 1920, duration: float = 20
 ) -> MediaAsset:
     src = tmp / "clip.mp4"
-    src.write_bytes(b"\x00\x00\x00 ftypmp42" + bytes(range(256)) * 10)
+    # Byte univoci: ogni asset deve avere sha256 diverso (vincolo uq_media_store_sha256).
+    src.write_bytes(b"\x00\x00\x00 ftypmp42" + uuid.uuid4().bytes + bytes(range(256)) * 10)
     stored = await sv.store.put_file(src, ext=".mp4", mime="video/mp4")
     probe = {
         "container": "MPEG-4",

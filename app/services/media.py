@@ -21,6 +21,8 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy import CompoundSelect, func, or_, select, union
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import MediaAsset, Post, PostMedia
 from app.db.session import Database
@@ -68,6 +70,10 @@ class MediaService:
         self._max = max_upload_bytes
         self._ttl = url_ttl_s
 
+    @property
+    def max_upload_bytes(self) -> int:
+        return self._max
+
     def temp_path(self, suffix: str) -> Path:
         fd, name = tempfile.mkstemp(dir=self._tmp, suffix=suffix.lower())
         os.close(fd)
@@ -96,7 +102,8 @@ class MediaService:
             # Limiti delle storie: niente vincolo di proporzioni qui, lo si controlla per formato.
             prep = await asyncio.to_thread(prepare_image, src, work, PostFormat.STORY)
             digest = await asyncio.to_thread(file_sha256, prep.path)
-            existing = await self._find_by_hash(digest)
+            async with self._db.session() as s:
+                existing = await self._find_by_hash(s, digest)
             if existing is not None:
                 return existing
             stored = await self.store.put_file(prep.path, ext=".jpg", mime=prep.mime)
@@ -114,7 +121,11 @@ class MediaService:
             sha256=stored.sha256,
             validation={"converted": prep.converted, "notes": prep.notes},
         )
-        return await self._save(asset)
+        saved = await self._save(asset)
+        if saved is not asset:
+            # Un altro upload identico ha vinto la gara: il file appena caricato è orfano.
+            await self.store.delete(stored.key)
+        return saved
 
     async def _ingest_video(self, src: Path, original: str) -> MediaAsset:
         ext = Path(original).suffix.lower()
@@ -123,7 +134,8 @@ class MediaService:
         mime = video_mime(Path(f"x{ext}"))
         probe = await asyncio.to_thread(probe_video, src)
         digest = await asyncio.to_thread(file_sha256, src)
-        existing = await self._find_by_hash(digest)
+        async with self._db.session() as s:
+            existing = await self._find_by_hash(s, digest)
         if existing is not None:
             return existing
         stored = await self.store.put_file(src, ext=ext, mime=mime)
@@ -142,28 +154,44 @@ class MediaService:
             sha256=stored.sha256,
             validation={"probe": asdict(probe)},
         )
-        return await self._save(asset)
+        saved = await self._save(asset)
+        if saved is not asset:
+            # Un altro upload identico ha vinto la gara: il file appena caricato è orfano.
+            await self.store.delete(stored.key)
+        return saved
 
-    async def _find_by_hash(self, digest: str) -> MediaAsset | None:
-        async with self._db.session() as s:
-            return (
-                (
-                    await s.execute(
-                        select(MediaAsset).where(
-                            MediaAsset.sha256 == digest,
-                            MediaAsset.deleted_at.is_(None),
-                            MediaAsset.store == self.store.name,
-                        )
+    async def _find_by_hash(self, s: AsyncSession, digest: str) -> MediaAsset | None:
+        return (
+            (
+                await s.execute(
+                    select(MediaAsset).where(
+                        MediaAsset.sha256 == digest,
+                        MediaAsset.deleted_at.is_(None),
+                        MediaAsset.store == self.store.name,
                     )
                 )
-                .scalars()
-                .first()
             )
+            .scalars()
+            .first()
+        )
 
     async def _save(self, asset: MediaAsset) -> MediaAsset:
+        """Inserisce l'asset in una transazione; se il vincolo (store, sha256) scatta,
+        un upload simultaneo identico ha già inserito la stessa asset: vince quella."""
         async with self._db.session() as s:
+            existing = await self._find_by_hash(s, asset.sha256)
+            if existing is not None:
+                return existing
             s.add(asset)
-            await s.commit()
+            try:
+                await s.commit()
+            except IntegrityError:
+                await s.rollback()
+                winner = await self._find_by_hash(s, asset.sha256)
+                if winner is None:
+                    raise
+                log.info("media_dedup_race", sha256=asset.sha256, winner_id=winner.id)
+                return winner
         log.info("media_ingested", media_id=asset.id, kind=asset.kind.value, size=asset.size_bytes)
         return asset
 
@@ -287,10 +315,17 @@ async def purge_media(
             .scalars()
             .all()
         )
+        # Prima si marca deleted_at e si committa: se il processo muore o il commit fallisce
+        # il file resta su disco e l'asset resta "vivo" (coerente). La cancellazione fisica
+        # è best-effort e avviene DOPO il commit.
         for asset in candidates:
-            await store.delete(asset.storage_key)
             asset.deleted_at = now
         await s.commit()
+    for asset in candidates:
+        try:
+            await store.delete(asset.storage_key)
+        except Exception:
+            log.exception("media_delete_fallita", key=asset.storage_key)
     if candidates:
         log.info("media_purged", count=len(candidates))
     return len(candidates)
