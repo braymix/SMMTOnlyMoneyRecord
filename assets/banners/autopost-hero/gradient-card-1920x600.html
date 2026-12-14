@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Autopost hero — gradient card</title>
+<style>
+  /* 1920x600 — full-bleed gradient rosa→viola, card glass con il messaggio */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 600px; overflow: hidden; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: #fff; position: relative;
+    background: linear-gradient(115deg, #ff4f93 0%, #c01e62 38%, #5b2bd6 78%, #0f1115 130%);
+  }
+  .orb {
+    position: absolute; border-radius: 50%;
+    background: radial-gradient(circle at 30% 30%, rgb(255 255 255 / .5), rgb(255 255 255 / 0) 60%);
+    filter: blur(2px);
+  }
+  .orb.o1 { width: 420px; height: 420px; right: 320px; top: -140px; opacity: .5; }
+  .orb.o2 { width: 260px; height: 260px; right: 760px; bottom: -90px; opacity: .35; }
+  .brand {
+    position: absolute; top: 64px; left: 208px;
+    display: flex; align-items: center; gap: 14px;
+    font-weight: 700; font-size: 26px;
+  }
+  .brand .mark {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: rgb(255 255 255 / .18); border: 1px solid rgb(255 255 255 / .5);
+    display: grid; place-items: center; font-size: 24px; font-weight: 800;
+    backdrop-filter: blur(6px);
+  }
+  .card {
+    position: absolute; left: 208px; top: 170px;
+    max-width: 980px; padding: 48px 56px;
+    background: rgb(15 17 21 / .38);
+    border: 1px solid rgb(255 255 255 / .28);
+    border-radius: 28px;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 24px 60px rgb(0 0 0 / .25);
+  }
+  h1 { font-size: 84px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
+  .sub { margin-top: 20px; font-size: 28px; line-height: 1.45; color: #f3d9e4; }
+  .cta {
+    position: absolute; right: 208px; bottom: 72px;
+    height: 64px; padding: 0 34px;
+    display: inline-flex; align-items: center; gap: 12px;
+    background: #0f1115; color: #fff;
+    font-size: 24px; font-weight: 700; text-decoration: none; border-radius: 999px;
+    border: 1px solid rgb(255 255 255 / .2);
+  }
+</style>
+</head>
+<body>
+  <div class="orb o1"></div>
+  <div class="orb o2"></div>
+  <div class="brand"><span class="mark">A</span>Autopost</div>
+  <div class="card">
+    <h1>Autopost</h1>
+    <p class="sub">Programma e pubblica i tuoi post Instagram in automatico. Foto, caroselli, reel e storie — su più profili, in un colpo solo.</p>
+  </div>
+  <a class="cta" href="#">Apri l’app →</a>
+</body>
+</html>

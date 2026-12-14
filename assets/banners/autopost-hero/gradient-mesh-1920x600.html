@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Autopost hero — gradient mesh</title>
+<style>
+  /* 1920x600 website hero — safe zone centrale 70-80%: contenuto dentro x 200-1720, y 60-540 */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 600px; overflow: hidden; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f1115;
+    color: #fff;
+    position: relative;
+  }
+  /* mesh gradient rosa/viola su dark */
+  .mesh {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(900px 520px at 78% 18%, rgb(255 79 147 / .55), transparent 60%),
+      radial-gradient(1100px 640px at 88% 88%, rgb(124 77 255 / .5), transparent 62%),
+      radial-gradient(760px 460px at 62% 108%, rgb(192 30 98 / .65), transparent 60%),
+      radial-gradient(600px 400px at 30% -10%, rgb(255 79 147 / .18), transparent 60%),
+      #0f1115;
+  }
+  .grid {
+    position: absolute; inset: 0; opacity: .14;
+    background-image:
+      linear-gradient(rgb(255 255 255 / .25) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(255 255 255 / .25) 1px, transparent 1px);
+    background-size: 80px 80px;
+    mask-image: radial-gradient(1200px 500px at 70% 40%, #000 30%, transparent 75%);
+  }
+  /* zona top: wordmark */
+  .brand {
+    position: absolute; top: 64px; left: 208px;
+    display: flex; align-items: center; gap: 14px;
+    font-weight: 700; font-size: 26px; letter-spacing: .01em;
+  }
+  .brand .mark {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: linear-gradient(135deg, #ff4f93, #c01e62);
+    display: grid; place-items: center;
+    font-size: 24px; font-weight: 800; color: #fff;
+    box-shadow: 0 8px 24px rgb(255 79 147 / .35);
+  }
+  /* zona centrale: headline + sub */
+  .center { position: absolute; left: 208px; top: 200px; max-width: 1050px; }
+  h1 {
+    font-size: 108px; line-height: .98; font-weight: 800; letter-spacing: -.03em;
+    background: linear-gradient(92deg, #fff 30%, #ffb1cf 75%, #ff4f93 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .sub {
+    margin-top: 26px; font-size: 30px; line-height: 1.4; color: #d7dae2; max-width: 760px;
+  }
+  .sub b { color: #fff; font-weight: 650; }
+  /* zona bottom-right: unico CTA */
+  .cta {
+    position: absolute; right: 208px; bottom: 72px;
+    height: 64px; padding: 0 34px;
+    display: inline-flex; align-items: center; gap: 12px;
+    background: #ff4f93; color: #0f1115;
+    font-size: 24px; font-weight: 700; text-decoration: none;
+    border-radius: 999px;
+    box-shadow: 0 12px 32px rgb(255 79 147 / .4);
+  }
+  .cta span.arrow { font-weight: 800; }
+  /* badge di dettaglio in alto a destra, dentro la safe zone */
+  .badge {
+    position: absolute; top: 72px; right: 208px;
+    font-size: 20px; color: #ffb1cf; letter-spacing: .14em; text-transform: uppercase;
+    border: 1px solid rgb(255 177 207 / .4); border-radius: 999px; padding: 10px 20px;
+  }
+</style>
+</head>
+<body>
+  <div class="mesh"></div>
+  <div class="grid"></div>
+  <div class="brand"><span class="mark">A</span>Autopost</div>
+  <div class="badge">Instagram · automatico</div>
+  <div class="center">
+    <h1>Autopost</h1>
+    <p class="sub">Programma e pubblica i tuoi post <b>Instagram</b> in automatico, su più profili in un colpo solo.</p>
+  </div>
+  <a class="cta" href="#">Apri l’app <span class="arrow">→</span></a>
+</body>
+</html>

@@ -19,6 +19,8 @@ CATALOG: dict[str, str] = {
     # --- login / errori ---
     "Accesso": "Log in",
     "Accedi per gestire i post Instagram.": "Log in to manage your Instagram posts.",
+    "Auto · Instagram · Multi-profilo": "Auto · Instagram · Multi-account",
+    "Programma e pubblica i tuoi post Instagram in automatico — foto, caroselli, reel e storie, su più profili in un colpo solo.": "Schedule and publish your Instagram posts automatically — photos, carousels, reels and stories, on multiple profiles at once.",
     "Password": "Password",
     "Entra": "Log in",
     "Password errata.": "Wrong password.",

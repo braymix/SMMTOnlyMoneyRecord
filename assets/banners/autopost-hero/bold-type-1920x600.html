@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Autopost hero — bold type</title>
+<style>
+  /* 1920x600 — la tipografia È il design: parola gigante con fill gradient */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 600px; overflow: hidden; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: #0f1115;
+    color: #fff;
+    position: relative;
+  }
+  .wash {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(1000px 420px at 12% 110%, rgb(192 30 98 / .5), transparent 60%),
+      radial-gradient(900px 500px at 95% -20%, rgb(124 77 255 / .38), transparent 60%),
+      #0f1115;
+  }
+  .word {
+    position: absolute; left: 196px; top: 118px;
+    font-size: 218px; font-weight: 900; letter-spacing: -.045em; line-height: .9;
+    background: linear-gradient(90deg, #ff4f93 0%, #c01e62 45%, #7c4dff 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    white-space: nowrap;
+  }
+  .word .dot { color: #fff; -webkit-text-fill-color: #fff; }
+  .row {
+    position: absolute; left: 208px; bottom: 150px; right: 208px;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 40px;
+  }
+  .sub { font-size: 30px; line-height: 1.4; color: #d7dae2; max-width: 900px; }
+  .sub b { color: #ffb1cf; font-weight: 650; }
+  .cta {
+    flex: none; height: 64px; padding: 0 34px;
+    display: inline-flex; align-items: center; gap: 12px;
+    background: #fff; color: #0f1115;
+    font-size: 24px; font-weight: 700; text-decoration: none; border-radius: 999px;
+  }
+  .tag {
+    position: absolute; top: 72px; right: 208px;
+    font-size: 20px; letter-spacing: .16em; text-transform: uppercase; color: #9aa1ad;
+  }
+</style>
+</head>
+<body>
+  <div class="wash"></div>
+  <div class="tag">Auto · Instagram · Multi-profilo</div>
+  <div class="word">AUTOPOST<span class="dot">.</span></div>
+  <div class="row">
+    <p class="sub">Programma e pubblica i tuoi post <b>Instagram</b> in automatico — foto, caroselli, reel e storie, su più profili in un colpo solo.</p>
+    <a class="cta" href="#">Apri l’app →</a>
+  </div>
+</body>
+</html>

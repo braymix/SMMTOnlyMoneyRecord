@@ -2,8 +2,13 @@
 {% block title %}{{ t('Accesso') }}{% endblock %}
 {% block body_class %}login-page{% endblock %}
 {% block content %}
+<header class="hero">
+  <p class="hero-tag">{{ t('Auto · Instagram · Multi-profilo') }}</p>
+  <p class="hero-word" aria-hidden="true">AUTOPOST<span>.</span></p>
+  <h1 class="sr-only">Autopost</h1>
+  <p class="hero-sub">{{ t('Programma e pubblica i tuoi post Instagram in automatico — foto, caroselli, reel e storie, su più profili in un colpo solo.') }}</p>
+</header>
 <section class="card login-card">
-  <h1>Autopost</h1>
   <p class="muted">{{ t('Accedi per gestire i post Instagram.') }}</p>
   {% if error %}<div class="flash error" role="alert">{{ t(error) }}</div>{% endif %}
   <form method="post" action="/login">
